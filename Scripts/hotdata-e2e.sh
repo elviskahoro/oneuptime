@@ -34,8 +34,8 @@ for i in $(seq 1 30); do
   "$PGBIN/pg_isready" -h 127.0.0.1 -p 5433 -U oneuptime >/dev/null 2>&1 && break
   sleep 1
 done
-psql -h 127.0.0.1 -p 5433 -U oneuptime -tc "SELECT 1 FROM pg_database WHERE datname='oneuptime'" | grep -q 1 || \
-  psql -h 127.0.0.1 -p 5433 -U oneuptime -c "CREATE DATABASE oneuptime"
+psql -h 127.0.0.1 -p 5433 -U oneuptime -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='oneuptime'" | grep -q 1 || \
+  psql -h 127.0.0.1 -p 5433 -U oneuptime -d postgres -c "CREATE DATABASE oneuptime"
 
 echo "== valkey/redis (port 6379)"
 if ! redis-cli -p 6379 ping >/dev/null 2>&1; then
