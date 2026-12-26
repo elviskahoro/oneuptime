@@ -69,12 +69,14 @@ be left out of the stack (`--profile` / service selection stays yours).
   most of the Health page's ClickHouse panels and `plan_clickhouse_baseline`):
   no such tables on Hotdata. `verify_table_columns` is answered from
   `information_schema` instead.
-- **Map columns**: the bootstrap sample types a `Map(String, String)`
-  column as a struct with the sample's one key. Live rows whose maps
-  carry other keys (or null for the column) can be refused by the loader
-  (`can't change type from struct<...> to varchar`); verified live against
-  `LogItemV3.attributes`. Langfuse hit the same wall — real Map columns
-  need Parquet loads (upstream gap, tracked there first).
+- **Map columns (fixed via Parquet)**: JSON loads type a
+  `Map(String, String)` column as a struct of the first row's keys and
+  refuse every other key set (409, verified live). With the `hotdata`
+  cargo feature (the server enables it), baseline-table inserts and the
+  bootstrap sample go up as Parquet loads whose Map columns carry any
+  keys — verified live with per-row different attribute keys read back.
+  Without the feature, inserts fall back to JSON loads and this refusal
+  returns.
 - **Materialized views**: the rollup MVs (`MetricItemAggMV1m*`,
   baselines) are not maintained on Hotdata. Their target tables are
   bootstrapped empty; reads that route to them return no rollup rows.

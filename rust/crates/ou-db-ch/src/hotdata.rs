@@ -1031,13 +1031,23 @@ impl ClickHouseClient {
 
     /// Upload NDJSON `rows` and return the finalized upload id.
     async fn hotdata_upload(&self, ndjson: &str) -> Result<String, ClickHouseError> {
+        self.hotdata_upload_bytes(ndjson.as_bytes(), "application/x-ndjson")
+            .await
+    }
+
+    /// Upload raw `bytes` of `content_type` and return the finalized id.
+    async fn hotdata_upload_bytes(
+        &self,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> Result<String, ClickHouseError> {
         let created = self
             .hotdata_json(
                 reqwest::Method::POST,
                 "/uploads",
                 &serde_json::json!({
-                    "content_type": "application/x-ndjson",
-                    "declared_size_bytes": ndjson.len(),
+                    "content_type": content_type,
+                    "declared_size_bytes": bytes.len(),
                 }),
                 &[],
             )
@@ -1057,7 +1067,7 @@ impl ClickHouseClient {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut put = self.http.put(&url).body(ndjson.to_string());
+        let mut put = self.http.put(&url).body(bytes.to_vec());
         if let Some(headers) = created.get("headers").and_then(Value::as_object) {
             for (name, value) in headers {
                 if let Some(value) = value.as_str() {
@@ -1091,6 +1101,20 @@ impl ClickHouseClient {
         mode: &str,
         key: Option<&[String]>,
     ) -> Result<(), ClickHouseError> {
+        self.hotdata_load_format(table, upload_id, mode, key, "json")
+            .await
+    }
+
+    /// [`Self::hotdata_load`] in an explicit upload `format` (`json` or
+    /// `parquet`).
+    async fn hotdata_load_format(
+        &self,
+        table: &str,
+        upload_id: &str,
+        mode: &str,
+        key: Option<&[String]>,
+        format: &str,
+    ) -> Result<(), ClickHouseError> {
         let config = self
             .config
             .hotdata
@@ -1098,7 +1122,7 @@ impl ClickHouseClient {
             .ok_or_else(|| protocol("Hotdata transport without config".to_string()))?;
         let mut body = serde_json::json!({
             "upload_id": upload_id,
-            "format": "json",
+            "format": format,
             "mode": mode,
         });
         if let Some(key) = key {
@@ -1126,15 +1150,24 @@ impl ClickHouseClient {
     ) -> Result<(), ClickHouseError> {
         let public = hotdata_table_name(table);
         let text = String::from_utf8_lossy(ndjson_bytes);
-        let mut rows: Vec<Value> = Vec::new();
+        let mut raw_rows: Vec<Value> = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let parsed: Value = serde_json::from_str(line)
                 .map_err(|e| protocol(format!("insert row is not JSON: {e}")))?;
-            rows.push(empty_to_null(&parsed));
+            raw_rows.push(parsed);
         }
-        if rows.is_empty() {
+        if raw_rows.is_empty() {
             return Ok(());
         }
+        // Parquet first when the table is a baseline table: JSON loads
+        // type a Map column as a struct of the first row's keys and then
+        // refuse every other key set (409), while a Parquet Map column
+        // carries any keys. Empty maps/arrays stay empty there.
+        #[cfg(feature = "hotdata")]
+        if let Some(result) = self.try_hotdata_parquet_insert(&public, &raw_rows).await {
+            return result;
+        }
+        let mut rows: Vec<Value> = raw_rows.iter().map(empty_to_null).collect();
         let existing = self.hotdata_columns_of(&public).await?;
         if let Some(columns) = &existing {
             for row in &mut rows {
@@ -1255,10 +1288,26 @@ impl ClickHouseClient {
                 );
                 continue;
             };
-            let sample_text = format!("{}\n", Value::Object(sample.clone()));
-            let upload_id = self.hotdata_upload(&sample_text).await?;
-            self.hotdata_load(&public, &upload_id, "replace", None)
-                .await?;
+            // With the `hotdata` feature the sample goes up as Parquet, so
+            // Map columns are created as real maps, not structs of the
+            // sample's keys (which later JSON loads refuse to widen).
+            #[allow(unused_mut)]
+            let mut loaded = false;
+            #[cfg(feature = "hotdata")]
+            if let Some(bytes) = parquet_sample_bytes(object, &sample) {
+                let upload_id = self
+                    .hotdata_upload_bytes(&bytes, "application/vnd.apache.parquet")
+                    .await?;
+                self.hotdata_load_format(&public, &upload_id, "replace", None, "parquet")
+                    .await?;
+                loaded = true;
+            }
+            if !loaded {
+                let sample_text = format!("{}\n", Value::Object(sample.clone()));
+                let upload_id = self.hotdata_upload(&sample_text).await?;
+                self.hotdata_load(&public, &upload_id, "replace", None)
+                    .await?;
+            }
             let key = order_by_columns(object);
             if !key.is_empty() {
                 let key_row: Map<String, Value> = key
@@ -1594,6 +1643,48 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hotdata")]
+    #[test]
+    fn parquet_schema_types_maps_and_round_trips_rows() {
+        use arrow::datatypes::DataType;
+        let baseline = ClickHouseBaseline::embedded().expect("baseline");
+        let log = baseline
+            .objects()
+            .iter()
+            .find(|o| o.name() == "LogItemV3Local")
+            .expect("LogItemV3Local");
+        let schema = parquet_path::arrow_schema(log).expect("schema");
+        let attributes = schema
+            .field_with_name("attributes")
+            .expect("attributes field");
+        assert!(
+            matches!(attributes.data_type(), DataType::Map(_, _)),
+            "attributes is {:?}",
+            attributes.data_type()
+        );
+        let rows = vec![
+            serde_json::json!({"projectId": "p1", "attributes": {"a": "1"}, "time": "2024-01-01 00:00:00"}),
+            serde_json::json!({"projectId": "p2", "attributes": {"b": "2", "a": "9"}, "time": "2024-01-02 00:00:00"}),
+            serde_json::json!({"projectId": "p3", "attributes": {}, "time": "2024-01-03 00:00:00"}),
+        ];
+        let batch = parquet_path::build_batch(&schema, &rows).expect("batch");
+        assert_eq!(batch.num_rows(), 3);
+        // The slot-append order matters: entries land in their own row.
+        use arrow::array::Array as _;
+        let maps = batch
+            .column_by_name("attributes")
+            .expect("attributes column")
+            .as_any()
+            .downcast_ref::<arrow::array::MapArray>()
+            .expect("map array");
+        assert_eq!(maps.value(0).len(), 1);
+        assert_eq!(maps.value(1).len(), 2);
+        assert_eq!(maps.value(2).len(), 0);
+        assert!(!maps.is_null(0) && !maps.is_null(1));
+        let bytes = parquet_path::parquet_bytes(&batch).expect("parquet");
+        assert!(bytes.starts_with(b"PAR1") && bytes.ends_with(b"PAR1"));
+    }
+
     #[test]
     fn sample_row_and_order_by_from_baseline() {
         let baseline = ClickHouseBaseline::embedded().expect("baseline");
@@ -1772,8 +1863,8 @@ mod transport_tests {
         assert!(client.is_hotdata_backend());
         client.ping().await?;
 
-        // Insert into a missing table: replace load of the NDJSON rows,
-        // with the empty map sent as null.
+        // Insert into a missing table: a Parquet replace load (the empty
+        // map stays a real empty map there, not a null).
         client
             .insert_json_each_row_bytes(
                 "LogItemV3Local",
@@ -1787,7 +1878,8 @@ mod transport_tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(joined.contains("\"mode\":\"replace\""), "{joined}");
-        assert!(joined.contains("\"attributes\":null"), "{joined}");
+        assert!(joined.contains("\"format\":\"parquet\""), "{joined}");
+        assert!(joined.contains("PAR1"), "{joined}");
         assert!(joined.contains("/tables/logitemv3/loads"), "{joined}");
 
         // After creation the fake reports columns; a statement binds and
@@ -1836,3 +1928,618 @@ mod transport_tests {
         Ok(())
     }
 }
+
+// ---------------------------------------------------------------------------
+// Parquet loads (feature `hotdata`): real Map columns, so free-form
+// attribute keys survive. JSON loads type a map column as a struct of
+// the first row's keys and refuse every other key set with 409
+// (verified live); a Parquet Map column carries any keys.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "hotdata")]
+mod parquet_path {
+    use super::*;
+    use arrow::array::{
+        ArrayBuilder, ArrayRef, BooleanBuilder, Decimal128Builder, Float32Builder, Float64Builder,
+        Int16Builder, Int32Builder, Int64Builder, Int8Builder, ListBuilder, MapBuilder,
+        StringBuilder, TimestampMicrosecondBuilder, TimestampMillisecondBuilder,
+        TimestampNanosecondBuilder, TimestampSecondBuilder, UInt16Builder, UInt32Builder,
+        UInt64Builder, UInt8Builder,
+    };
+    use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
+    use arrow::record_batch::RecordBatch;
+    use std::sync::Arc;
+
+    /// The baseline storage table whose public name is `public`, if any.
+    fn baseline_object(public: &str) -> Option<BaselineObject> {
+        let baseline = ClickHouseBaseline::embedded().ok()?;
+        baseline
+            .objects()
+            .iter()
+            .find(|object| object.is_storage_table() && hotdata_table_name(object.name()) == public)
+            .cloned()
+    }
+
+    /// Arrow schema for a baseline table's sampleable columns.
+    pub(super) fn arrow_schema(object: &BaselineObject) -> Option<SchemaRef> {
+        let mut fields = Vec::new();
+        for column in object.column_definitions() {
+            let ty = column_type(&column.definition);
+            if let Some(dt) = arrow_type(ty) {
+                fields.push(Field::new(column.name.clone(), dt, true));
+            }
+        }
+        if fields.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Schema::new(fields)))
+        }
+    }
+
+    /// Arrow type for a ClickHouse column type; `None` only for
+    /// AggregateFunction state columns (no sampleable value).
+    fn arrow_type(ty: &str) -> Option<DataType> {
+        let ty = ty.trim();
+        if let Some(inner) = unwrap_wrapper(ty, "Nullable(") {
+            return arrow_type(inner);
+        }
+        if let Some(inner) = unwrap_wrapper(ty, "LowCardinality(") {
+            return arrow_type(inner);
+        }
+        if ty.starts_with("AggregateFunction(") {
+            return None;
+        }
+        if let Some(inner) = unwrap_wrapper(ty, "Array(") {
+            let item = arrow_type(inner)?;
+            return Some(DataType::List(Arc::new(Field::new("item", item, true))));
+        }
+        if let Some(inner) = unwrap_wrapper(ty, "Map(") {
+            let (key_ty, value_ty) = split_top_level(inner)?;
+            let key_dt = arrow_type(key_ty.trim())?;
+            let value_dt = arrow_type(value_ty.trim())?;
+            let entries = Field::new(
+                "entries",
+                DataType::Struct(
+                    vec![
+                        Field::new("key", key_dt, false),
+                        Field::new("value", value_dt, true),
+                    ]
+                    .into(),
+                ),
+                false,
+            );
+            return Some(DataType::Map(Arc::new(entries), false));
+        }
+        if let Some(params) = decimal_params(ty) {
+            let (precision, scale) = params;
+            return Some(DataType::Decimal128(precision, scale));
+        }
+        let head = ty.split('(').next().unwrap_or(ty);
+        Some(match head {
+            "String" | "FixedString" | "UUID" | "IPv4" | "IPv6" | "Enum8" | "Enum16" | "JSON" => {
+                DataType::Utf8
+            }
+            "Date" | "Date32" => DataType::Date32,
+            "DateTime" => DataType::Timestamp(TimeUnit::Second, None),
+            "DateTime64" => {
+                let precision = ty
+                    .split('(')
+                    .nth(1)
+                    .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|digits| digits.parse::<i64>().ok())
+                    .unwrap_or(9);
+                DataType::Timestamp(
+                    if precision <= 0 {
+                        TimeUnit::Second
+                    } else if precision <= 3 {
+                        TimeUnit::Millisecond
+                    } else if precision <= 6 {
+                        TimeUnit::Microsecond
+                    } else {
+                        TimeUnit::Nanosecond
+                    },
+                    None,
+                )
+            }
+            "Bool" => DataType::Boolean,
+            "Int8" => DataType::Int8,
+            "Int16" => DataType::Int16,
+            "Int32" => DataType::Int32,
+            "Int64" => DataType::Int64,
+            "UInt8" => DataType::UInt8,
+            "UInt16" => DataType::UInt16,
+            "UInt32" => DataType::UInt32,
+            "UInt64" => DataType::UInt64,
+            "Float32" => DataType::Float32,
+            "Float64" => DataType::Float64,
+            _ => DataType::Utf8,
+        })
+    }
+
+    /// `(precision, scale)` for Decimal types.
+    fn decimal_params(ty: &str) -> Option<(u8, i8)> {
+        let inner = ty.split('(').nth(1)?.trim_end_matches(')');
+        let nums: Vec<&str> = inner.split(',').collect();
+        let num = |i: usize| nums.get(i).and_then(|s| s.trim().parse::<i32>().ok());
+        let head = ty.split('(').next().unwrap_or(ty);
+        match head {
+            "Decimal" => Some((
+                u8::try_from(num(0)?).ok()?,
+                i8::try_from(num(1).unwrap_or(0)).ok()?,
+            )),
+            "Decimal32" => Some((9, i8::try_from(num(0).unwrap_or(0)).ok()?)),
+            "Decimal64" => Some((18, i8::try_from(num(0).unwrap_or(0)).ok()?)),
+            "Decimal128" => Some((38, i8::try_from(num(0).unwrap_or(0)).ok()?)),
+            _ => None,
+        }
+    }
+
+    fn bad(what: &str, value: &Value) -> ClickHouseError {
+        protocol(format!(
+            "Hotdata parquet insert: {what} cannot take {value}"
+        ))
+    }
+
+    fn as_i64(value: &Value) -> Option<i64> {
+        match value {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+            Value::String(s) => s.trim().parse().ok(),
+            _ => None,
+        }
+    }
+
+    fn as_u64(value: &Value) -> Option<u64> {
+        match value {
+            Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|f| f as u64)),
+            Value::String(s) => s.trim().parse().ok(),
+            _ => None,
+        }
+    }
+
+    fn as_f64(value: &Value) -> Option<f64> {
+        match value {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse().ok(),
+            Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+            _ => None,
+        }
+    }
+
+    fn as_text(value: &Value) -> String {
+        match value {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            other => other.to_string(),
+        }
+    }
+
+    /// Days since epoch for a Date value (string date, epoch seconds, or
+    /// an already-in-days number).
+    fn as_date_days(value: &Value) -> Option<i32> {
+        match value {
+            Value::String(s) => {
+                let date = s.trim().get(..10)?;
+                let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+                Some(
+                    parsed
+                        .signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?)
+                        .num_days() as i32,
+                )
+            }
+            Value::Number(_) => {
+                let n = as_i64(value)?;
+                // Epoch seconds if it looks like one, else days already.
+                Some(if n.unsigned_abs() > 200_000_000 {
+                    (n / 86_400) as i32
+                } else {
+                    n as i32
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Timestamp value in `unit` for a DateTime/DateTime64 JSON value.
+    fn as_timestamp(value: &Value, unit: TimeUnit) -> Option<i64> {
+        let dt = match value {
+            Value::String(_) | Value::Object(_) => {
+                crate::statement::parse_datetime_value(value).ok()?
+            }
+            Value::Number(_) => {
+                let n = as_i64(value)?;
+                // A bare number is epoch seconds (DateTime) or the
+                // DateTime64 value in its unit; seconds is the writers'
+                // shape, so scale from seconds.
+                return Some(match unit {
+                    TimeUnit::Second => n,
+                    TimeUnit::Millisecond => n * 1_000,
+                    TimeUnit::Microsecond => n * 1_000_000,
+                    TimeUnit::Nanosecond => n.checked_mul(1_000_000_000)?,
+                });
+            }
+            _ => return None,
+        };
+        Some(match unit {
+            TimeUnit::Second => dt.timestamp(),
+            TimeUnit::Millisecond => dt.timestamp_millis(),
+            TimeUnit::Microsecond => dt.timestamp_micros(),
+            TimeUnit::Nanosecond => dt.timestamp_nanos_opt()?,
+        })
+    }
+
+    /// Scaled integer for a Decimal value at `scale`.
+    fn as_decimal(value: &Value, scale: i8) -> Option<i128> {
+        let text = as_text(value);
+        let (negative, digits) = match text.trim().strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text.trim().trim_start_matches('+')),
+        };
+        let (int_part, frac_part) = match digits.split_once('.') {
+            Some((i, f)) => (i, f),
+            None => (digits, ""),
+        };
+        let scale = usize::try_from(scale).ok()?;
+        let mut frac = frac_part.to_string();
+        frac.truncate(scale);
+        while frac.len() < scale {
+            frac.push('0');
+        }
+        let joined = format!("{int_part}{frac}");
+        let magnitude: i128 = if joined.is_empty() {
+            0
+        } else {
+            joined.parse().ok()?
+        };
+        Some(if negative { -magnitude } else { magnitude })
+    }
+
+    fn new_builder(dt: &DataType) -> Result<Box<dyn ArrayBuilder>, ClickHouseError> {
+        Ok(match dt {
+            DataType::Boolean => Box::new(BooleanBuilder::new()),
+            DataType::Int8 => Box::new(Int8Builder::new()),
+            DataType::Int16 => Box::new(Int16Builder::new()),
+            DataType::Int32 => Box::new(Int32Builder::new()),
+            DataType::Int64 => Box::new(Int64Builder::new()),
+            DataType::UInt8 => Box::new(UInt8Builder::new()),
+            DataType::UInt16 => Box::new(UInt16Builder::new()),
+            DataType::UInt32 => Box::new(UInt32Builder::new()),
+            DataType::UInt64 => Box::new(UInt64Builder::new()),
+            DataType::Float32 => Box::new(Float32Builder::new()),
+            DataType::Float64 => Box::new(Float64Builder::new()),
+            DataType::Utf8 => Box::new(StringBuilder::new()),
+            DataType::Date32 => Box::new(arrow::array::Date32Builder::new()),
+            DataType::Timestamp(TimeUnit::Second, _) => Box::new(TimestampSecondBuilder::new()),
+            DataType::Timestamp(TimeUnit::Millisecond, _) => {
+                Box::new(TimestampMillisecondBuilder::new())
+            }
+            DataType::Timestamp(TimeUnit::Microsecond, _) => {
+                Box::new(TimestampMicrosecondBuilder::new())
+            }
+            DataType::Timestamp(TimeUnit::Nanosecond, _) => {
+                Box::new(TimestampNanosecondBuilder::new())
+            }
+            DataType::Decimal128(precision, scale) => Box::new(
+                Decimal128Builder::new()
+                    .with_precision_and_scale(*precision, *scale)
+                    .map_err(|e| protocol(format!("Hotdata parquet insert: decimal: {e}")))?,
+            ),
+            DataType::List(inner) => Box::new(ListBuilder::new(new_builder(inner.data_type())?)),
+            DataType::Map(entries, _) => {
+                let DataType::Struct(fields) = entries.data_type() else {
+                    return Err(protocol(
+                        "Hotdata parquet insert: malformed Map type".into(),
+                    ));
+                };
+                let value_field = fields
+                    .get(1)
+                    .ok_or_else(|| protocol("Hotdata parquet insert: malformed Map type".into()))?;
+                let _ = entries;
+                Box::new(MapBuilder::new(
+                    None,
+                    StringBuilder::new(),
+                    new_builder(value_field.data_type())?,
+                ))
+            }
+            other => {
+                return Err(protocol(format!(
+                    "Hotdata parquet insert: unsupported Arrow type {other:?}"
+                )))
+            }
+        })
+    }
+
+    fn append_null_value(
+        builder: &mut dyn ArrayBuilder,
+        dt: &DataType,
+        value: &Value,
+    ) -> Result<(), ClickHouseError> {
+        macro_rules! null {
+            ($kind:ty) => {{
+                let typed = builder
+                    .as_any_mut()
+                    .downcast_mut::<$kind>()
+                    .ok_or_else(|| bad("builder type mismatch", value))?;
+                typed.append_null();
+            }};
+        }
+        match dt {
+            DataType::Boolean => null!(BooleanBuilder),
+            DataType::Int8 => null!(Int8Builder),
+            DataType::Int16 => null!(Int16Builder),
+            DataType::Int32 => null!(Int32Builder),
+            DataType::Int64 => null!(Int64Builder),
+            DataType::UInt8 => null!(UInt8Builder),
+            DataType::UInt16 => null!(UInt16Builder),
+            DataType::UInt32 => null!(UInt32Builder),
+            DataType::UInt64 => null!(UInt64Builder),
+            DataType::Float32 => null!(Float32Builder),
+            DataType::Float64 => null!(Float64Builder),
+            DataType::Utf8 => null!(StringBuilder),
+            DataType::Date32 => null!(arrow::array::Date32Builder),
+            DataType::Timestamp(TimeUnit::Second, _) => null!(TimestampSecondBuilder),
+            DataType::Timestamp(TimeUnit::Millisecond, _) => null!(TimestampMillisecondBuilder),
+            DataType::Timestamp(TimeUnit::Microsecond, _) => null!(TimestampMicrosecondBuilder),
+            DataType::Timestamp(TimeUnit::Nanosecond, _) => null!(TimestampNanosecondBuilder),
+            DataType::Decimal128(_, _) => null!(Decimal128Builder),
+            DataType::List(_) => null!(ListBuilder<Box<dyn ArrayBuilder>>),
+            DataType::Map(_, _) => {
+                let typed = builder
+                    .as_any_mut()
+                    .downcast_mut::<MapBuilder<StringBuilder, Box<dyn ArrayBuilder>>>()
+                    .ok_or_else(|| bad("builder type mismatch", value))?;
+                typed
+                    .append(false)
+                    .map_err(|e| protocol(format!("Hotdata parquet insert: map: {e}")))?;
+            }
+            other => {
+                return Err(protocol(format!(
+                    "Hotdata parquet insert: unsupported Arrow type {other:?}"
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    fn append_value(
+        builder: &mut dyn ArrayBuilder,
+        dt: &DataType,
+        value: &Value,
+    ) -> Result<(), ClickHouseError> {
+        if value.is_null() {
+            return append_null_value(builder, dt, value);
+        }
+        macro_rules! downcast {
+            ($kind:ty, $append:expr) => {{
+                let typed = builder
+                    .as_any_mut()
+                    .downcast_mut::<$kind>()
+                    .ok_or_else(|| bad("builder type mismatch", value))?;
+                #[allow(clippy::redundant_closure_call)]
+                ($append)(typed);
+            }};
+        }
+        match dt {
+            DataType::Boolean => {
+                let v = value
+                    .as_bool()
+                    .or_else(|| match value.as_str() {
+                        Some("true" | "1") => Some(true),
+                        Some("false" | "0") => Some(false),
+                        _ => None,
+                    })
+                    .ok_or_else(|| bad("Boolean", value))?;
+                downcast!(BooleanBuilder, |b: &mut BooleanBuilder| b.append_value(v));
+            }
+            DataType::Int8 => {
+                let v = i8::try_from(as_i64(value).ok_or_else(|| bad("Int8", value))?)
+                    .map_err(|_| bad("Int8", value))?;
+                downcast!(Int8Builder, |b: &mut Int8Builder| b.append_value(v));
+            }
+            DataType::Int16 => {
+                let v = i16::try_from(as_i64(value).ok_or_else(|| bad("Int16", value))?)
+                    .map_err(|_| bad("Int16", value))?;
+                downcast!(Int16Builder, |b: &mut Int16Builder| b.append_value(v));
+            }
+            DataType::Int32 => {
+                let v = i32::try_from(as_i64(value).ok_or_else(|| bad("Int32", value))?)
+                    .map_err(|_| bad("Int32", value))?;
+                downcast!(Int32Builder, |b: &mut Int32Builder| b.append_value(v));
+            }
+            DataType::Int64 => {
+                let v = as_i64(value).ok_or_else(|| bad("Int64", value))?;
+                downcast!(Int64Builder, |b: &mut Int64Builder| b.append_value(v));
+            }
+            DataType::UInt8 => {
+                let v = u8::try_from(as_u64(value).ok_or_else(|| bad("UInt8", value))?)
+                    .map_err(|_| bad("UInt8", value))?;
+                downcast!(UInt8Builder, |b: &mut UInt8Builder| b.append_value(v));
+            }
+            DataType::UInt16 => {
+                let v = u16::try_from(as_u64(value).ok_or_else(|| bad("UInt16", value))?)
+                    .map_err(|_| bad("UInt16", value))?;
+                downcast!(UInt16Builder, |b: &mut UInt16Builder| b.append_value(v));
+            }
+            DataType::UInt32 => {
+                let v = u32::try_from(as_u64(value).ok_or_else(|| bad("UInt32", value))?)
+                    .map_err(|_| bad("UInt32", value))?;
+                downcast!(UInt32Builder, |b: &mut UInt32Builder| b.append_value(v));
+            }
+            DataType::UInt64 => {
+                let v = as_u64(value).ok_or_else(|| bad("UInt64", value))?;
+                downcast!(UInt64Builder, |b: &mut UInt64Builder| b.append_value(v));
+            }
+            DataType::Float32 => {
+                let v = as_f64(value).ok_or_else(|| bad("Float32", value))? as f32;
+                downcast!(Float32Builder, |b: &mut Float32Builder| b.append_value(v));
+            }
+            DataType::Float64 => {
+                let v = as_f64(value).ok_or_else(|| bad("Float64", value))?;
+                downcast!(Float64Builder, |b: &mut Float64Builder| b.append_value(v));
+            }
+            DataType::Utf8 => {
+                let v = as_text(value);
+                downcast!(StringBuilder, |b: &mut StringBuilder| b.append_value(v));
+            }
+            DataType::Date32 => {
+                let v = as_date_days(value).ok_or_else(|| bad("Date32", value))?;
+                downcast!(
+                    arrow::array::Date32Builder,
+                    |b: &mut arrow::array::Date32Builder| { b.append_value(v) }
+                );
+            }
+            DataType::Timestamp(unit, _) => {
+                let v = as_timestamp(value, *unit).ok_or_else(|| bad("Timestamp", value))?;
+                match unit {
+                    TimeUnit::Second => {
+                        downcast!(TimestampSecondBuilder, |b: &mut TimestampSecondBuilder| b
+                            .append_value(v))
+                    }
+                    TimeUnit::Millisecond => downcast!(
+                        TimestampMillisecondBuilder,
+                        |b: &mut TimestampMillisecondBuilder| b.append_value(v)
+                    ),
+                    TimeUnit::Microsecond => downcast!(
+                        TimestampMicrosecondBuilder,
+                        |b: &mut TimestampMicrosecondBuilder| b.append_value(v)
+                    ),
+                    TimeUnit::Nanosecond => downcast!(
+                        TimestampNanosecondBuilder,
+                        |b: &mut TimestampNanosecondBuilder| b.append_value(v)
+                    ),
+                }
+            }
+            DataType::Decimal128(_, scale) => {
+                let v = as_decimal(value, *scale).ok_or_else(|| bad("Decimal128", value))?;
+                downcast!(Decimal128Builder, |b: &mut Decimal128Builder| {
+                    b.append_value(v)
+                });
+            }
+            DataType::List(inner) => {
+                let items = value.as_array().ok_or_else(|| bad("List", value))?;
+                let typed = builder
+                    .as_any_mut()
+                    .downcast_mut::<ListBuilder<Box<dyn ArrayBuilder>>>()
+                    .ok_or_else(|| bad("List builder mismatch", value))?;
+                for item in items {
+                    append_value(typed.values(), inner.data_type(), item)?;
+                }
+                typed.append(true);
+            }
+            DataType::Map(entries, _) => {
+                let object = value.as_object().ok_or_else(|| bad("Map", value))?;
+                let DataType::Struct(fields) = entries.data_type() else {
+                    return Err(protocol(
+                        "Hotdata parquet insert: malformed Map type".into(),
+                    ));
+                };
+                let value_dt = fields[1].data_type().clone();
+                let typed = builder
+                    .as_any_mut()
+                    .downcast_mut::<MapBuilder<StringBuilder, Box<dyn ArrayBuilder>>>()
+                    .ok_or_else(|| bad("Map builder mismatch", value))?;
+                for (k, v) in object {
+                    typed.keys().append_value(k);
+                    append_value(typed.values(), &value_dt, v)?;
+                }
+                typed
+                    .append(true)
+                    .map_err(|e| protocol(format!("Hotdata parquet insert: map: {e}")))?;
+            }
+            other => {
+                return Err(protocol(format!(
+                    "Hotdata parquet insert: unsupported Arrow type {other:?}"
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    fn build_array(dt: &DataType, values: &[Value]) -> Result<ArrayRef, ClickHouseError> {
+        let mut builder = new_builder(dt)?;
+        for value in values {
+            append_value(builder.as_mut(), dt, value)?;
+        }
+        Ok(builder.finish())
+    }
+
+    pub(super) fn build_batch(
+        schema: &SchemaRef,
+        rows: &[Value],
+    ) -> Result<RecordBatch, ClickHouseError> {
+        let mut columns: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len());
+        for field in schema.fields() {
+            let values: Vec<Value> = rows
+                .iter()
+                .map(|row| row.get(field.name()).cloned().unwrap_or(Value::Null))
+                .collect();
+            columns.push(build_array(field.data_type(), &values)?);
+        }
+        RecordBatch::try_new(Arc::clone(schema), columns)
+            .map_err(|e| protocol(format!("Hotdata parquet insert: batch: {e}")))
+    }
+
+    pub(super) fn parquet_bytes(batch: &RecordBatch) -> Result<Vec<u8>, ClickHouseError> {
+        use parquet::arrow::ArrowWriter;
+        use parquet::file::properties::WriterProperties;
+        let mut buffer = Vec::new();
+        {
+            let props = WriterProperties::builder().build();
+            let mut writer = ArrowWriter::try_new(&mut buffer, batch.schema(), Some(props))
+                .map_err(|e| protocol(format!("Hotdata parquet write: {e}")))?;
+            writer
+                .write(batch)
+                .map_err(|e| protocol(format!("Hotdata parquet write: {e}")))?;
+            writer
+                .close()
+                .map_err(|e| protocol(format!("Hotdata parquet write: {e}")))?;
+        }
+        Ok(buffer)
+    }
+
+    /// The parquet form of one bootstrap sample row for `object`.
+    pub(super) fn parquet_sample_bytes(
+        object: &BaselineObject,
+        sample: &Map<String, Value>,
+    ) -> Option<Vec<u8>> {
+        let schema = arrow_schema(object)?;
+        let batch = build_batch(&schema, &[Value::Object(sample.clone())]).ok()?;
+        parquet_bytes(&batch).ok()
+    }
+
+    impl ClickHouseClient {
+        /// Insert `rows` as a Parquet load when `public` is a baseline
+        /// table. `None` (fall back to a JSON load) only for tables the
+        /// baseline does not know; a conversion failure on a known table
+        /// is an error, never a silent JSON fallback.
+        pub(super) async fn try_hotdata_parquet_insert(
+            &self,
+            public: &str,
+            rows: &[Value],
+        ) -> Option<Result<(), ClickHouseError>> {
+            let object = baseline_object(public)?;
+            let schema = arrow_schema(&object)?;
+            Some(
+                async move {
+                    let batch = build_batch(&schema, rows)?;
+                    let bytes = parquet_bytes(&batch)?;
+                    let existing = self.hotdata_columns_of(public).await?;
+                    let upload_id = self
+                        .hotdata_upload_bytes(&bytes, "application/vnd.apache.parquet")
+                        .await?;
+                    let mode = if existing.is_some() {
+                        "append"
+                    } else {
+                        "replace"
+                    };
+                    self.hotdata_load_format(public, &upload_id, mode, None, "parquet")
+                        .await
+                }
+                .await,
+            )
+        }
+    }
+}
+
+#[cfg(feature = "hotdata")]
+use parquet_path::parquet_sample_bytes;

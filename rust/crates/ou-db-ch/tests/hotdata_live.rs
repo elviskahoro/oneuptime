@@ -65,20 +65,43 @@ async fn hotdata_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         "body": "hotdata live round trip",
         "time": "2024-01-01 00:00:00",
         "createdAt": "2024-01-01 00:00:00",
-        // Map columns are typed as a struct from the bootstrap sample's
-        // keys, so the live row carries the sample key (upstream gap,
-        // see HOTDATA.md).
-        "attributes": { "hotdata-bootstrap": "hotdata-live" },
+        // Free-form attribute maps: the rows a JSON load refuses (409
+        // struct widening) and a Parquet Map load carries.
+        "attributes": { "region": "eu-west-1", "user.id": "42" },
+        "attributeKeys": ["region", "user.id"],
+    });
+    let row2 = serde_json::json!({
+        "projectId": project,
+        "_id": "hotdata-live-2",
+        "severityText": "error",
+        "severityNumber": 17,
+        "body": "hotdata live round trip two",
+        "time": "2024-01-01 00:01:00",
+        "createdAt": "2024-01-01 00:01:00",
+        "attributes": { "k8s.namespace": "prod", "region": "us-east-1" },
+        "attributeKeys": ["k8s.namespace", "region"],
     });
     client
-        .insert_json_each_row_bytes("LogItemV3", format!("{row}\n").as_bytes())
+        .insert_json_each_row_bytes("LogItemV3", format!("{row}\n{row2}\n").as_bytes())
         .await?;
 
-    // Raw read path.
-    let sql = format!("SELECT projectId, _id FROM LogItemV3 WHERE projectId = '{project}'");
+    // Raw read path, including the map values themselves.
+    let sql = format!(
+        "SELECT projectId, _id, attributes FROM LogItemV3 WHERE projectId = '{project}' ORDER BY _id"
+    );
     let rows: Vec<Value> = client.query_json_rows(&sql).await?;
-    assert_eq!(rows.len(), 1, "raw read-back: {rows:?}");
+    assert_eq!(rows.len(), 2, "raw read-back: {rows:?}");
     assert_eq!(rows[0]["_id"], serde_json::json!("hotdata-live-1"));
+    assert_eq!(
+        rows[0]["attributes"]["region"],
+        serde_json::json!("eu-west-1"),
+        "attributes read-back: {rows:?}"
+    );
+    assert_eq!(
+        rows[1]["attributes"]["k8s.namespace"],
+        serde_json::json!("prod"),
+        "attributes read-back: {rows:?}"
+    );
 
     // Parameterized statement path ({p0:String} bound server-side).
     let mut statement = ou_db_ch::Statement::from_sql(
@@ -88,7 +111,7 @@ async fn hotdata_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let rows = client
         .query_statement_json_values(&statement, &QuerySettings::default())
         .await?;
-    assert_eq!(rows.len(), 1, "parameterized read-back: {rows:?}");
+    assert_eq!(rows.len(), 2, "parameterized read-back: {rows:?}");
 
     // Column verification reads information_schema on this backend.
     let report = client
