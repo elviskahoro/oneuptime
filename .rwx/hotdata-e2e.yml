@@ -18,6 +18,9 @@ tasks:
   - key: e2e
     use: code
     timeout: 60m
+    runner:
+      cpus: 8
+      memory: 32gb
     env:
       HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
       HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}

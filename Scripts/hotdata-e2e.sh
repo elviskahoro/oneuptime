@@ -38,7 +38,7 @@ PY
 
 echo "== build oneuptime binary"
 cd rust
-CARGO_INCREMENTAL=0 cargo build -p oneuptime 2>&1 | tail -n 5
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build -p oneuptime 2>&1 | tail -n 5
 BIN="$PWD/target/debug/oneuptime"
 ls -la "$BIN"
 cd "$(git rev-parse --show-toplevel)"
