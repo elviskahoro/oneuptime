@@ -1558,6 +1558,7 @@ mod tests {
             cluster: "oneuptime".into(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         };
         assert_eq!(clickhouse_client(&settings)?.database(), "telemetry");
 
@@ -1714,6 +1715,7 @@ mod tests {
             cluster: "oneuptime".into(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         }
     }
 

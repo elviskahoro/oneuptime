@@ -638,6 +638,28 @@ impl ClickHouseClient {
         struct ColRow {
             name: String,
         }
+        if self.is_hotdata_backend() {
+            // No `system.columns` on Hotdata: `information_schema` says
+            // the same for the table's public name.
+            let public = crate::hotdata::hotdata_table_name(table);
+            let existing: BTreeSet<String> = self
+                .hotdata_columns_of(&public)
+                .await?
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let missing_columns: Vec<String> = expected_columns
+                .iter()
+                .filter(|&&c| !existing.contains(c))
+                .map(|&c| c.to_string())
+                .collect();
+            let compatible = missing_columns.is_empty();
+            return Ok(TableCompatibilityReport {
+                table_name: table.to_string(),
+                missing_columns,
+                compatible,
+            });
+        }
         let sql = format!(
             "SELECT name FROM system.columns WHERE database = '{}' AND table = '{}'",
             self.config.database.replace('\'', ""),

@@ -160,6 +160,37 @@ pub struct ClickHouseSettings {
     /// TLS with a CA of the install's own (`CLICKHOUSE_TLS_*`).
     #[serde(skip)]
     pub tls: Option<ClickHouseTls>,
+    /// The Hotdata tenant to run analytics on instead of ClickHouse,
+    /// when `CLICKHOUSE_BACKEND=hotdata` (`HOTDATA_*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotdata: Option<HotdataSettings>,
+}
+
+/// Hotdata as the analytics backend (`CLICKHOUSE_BACKEND=hotdata`): the
+/// Langfuse/ClickStack shape, one env-selected tenant.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotdataSettings {
+    /// `HOTDATA_API_URL` (default `https://api.hotdata.dev/v1`).
+    pub api_url: String,
+    /// `HOTDATA_API_KEY`, sent as a Bearer token.
+    #[serde(skip_serializing, default)]
+    pub api_key: String,
+    /// `HOTDATA_WORKSPACE_ID`, or `HOTDATA_WORKSPACE`.
+    pub workspace_id: String,
+    /// `HOTDATA_DATABASE_ID`, or `HOTDATA_DATABASE`.
+    pub database_id: String,
+}
+
+impl fmt::Debug for HotdataSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HotdataSettings")
+            .field("api_url", &self.api_url)
+            .field("api_key", &"<redacted>")
+            .field("workspace_id", &self.workspace_id)
+            .field("database_id", &self.database_id)
+            .finish()
+    }
 }
 
 /// TLS to ClickHouse beyond the public CAs, as the Node release sets it up
@@ -193,6 +224,7 @@ impl fmt::Debug for ClickHouseSettings {
             .field("cluster", &self.cluster)
             .field("sharding_key", &self.sharding_key)
             .field("tls", &self.tls)
+            .field("hotdata", &self.hotdata)
             .finish()
     }
 }
@@ -347,6 +379,22 @@ impl DatastoreConfig {
                 ca_pem,
                 client_pem: tls_cert.zip(tls_key),
             }),
+            hotdata: (env.get_non_empty("CLICKHOUSE_BACKEND").as_deref() == Some("hotdata")).then(
+                || HotdataSettings {
+                    api_url: env
+                        .get_non_empty("HOTDATA_API_URL")
+                        .unwrap_or_else(|| "https://api.hotdata.dev/v1".to_string()),
+                    api_key: env.get_non_empty("HOTDATA_API_KEY").unwrap_or_default(),
+                    workspace_id: env
+                        .get_non_empty("HOTDATA_WORKSPACE_ID")
+                        .or_else(|| env.get_non_empty("HOTDATA_WORKSPACE"))
+                        .unwrap_or_default(),
+                    database_id: env
+                        .get_non_empty("HOTDATA_DATABASE_ID")
+                        .or_else(|| env.get_non_empty("HOTDATA_DATABASE"))
+                        .unwrap_or_default(),
+                },
+            ),
         };
 
         Self {

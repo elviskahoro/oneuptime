@@ -559,9 +559,40 @@ const DatastoresSettings: SettingGroupDefinition = {
       type: SettingType.String,
     },
     {
+      name: "CLICKHOUSE_BACKEND",
+      type: SettingType.String,
+      description:
+        "hotdata runs this install's analytics (logs, metrics, spans and the rest of the ClickHouse tables) on Hotdata instead of ClickHouse, through Hotdata's clickhouse dialect; unset (the default) is ClickHouse. Needs HOTDATA_API_KEY, HOTDATA_WORKSPACE_ID and HOTDATA_DATABASE_ID. Tables are bootstrapped from the baseline on first schema sync; DDL, row-deletion mutations and system-table reads stay ClickHouse-only (see HOTDATA.md).",
+    },
+    {
       name: "CLICKHOUSE_CLUSTER_NAME",
       type: SettingType.String,
       defaultValue: "oneuptime",
+    },
+    {
+      name: "HOTDATA_API_KEY",
+      type: SettingType.Secret,
+      description:
+        "The Hotdata API key, sent as a Bearer token. Read only when CLICKHOUSE_BACKEND=hotdata.",
+    },
+    {
+      name: "HOTDATA_API_URL",
+      type: SettingType.String,
+      defaultValue: "https://api.hotdata.dev/v1",
+      description:
+        "Hotdata's API base URL. Read only when CLICKHOUSE_BACKEND=hotdata.",
+    },
+    {
+      name: "HOTDATA_DATABASE_ID",
+      type: SettingType.String,
+      description:
+        "The Hotdata instant database OneUptime's tables live in (X-Database-Id). Read only when CLICKHOUSE_BACKEND=hotdata.",
+    },
+    {
+      name: "HOTDATA_WORKSPACE_ID",
+      type: SettingType.String,
+      description:
+        "The Hotdata workspace the database belongs to (X-Workspace-Id). Read only when CLICKHOUSE_BACKEND=hotdata.",
     },
     {
       name: "CLICKHOUSE_CONNECT_NON_FATAL",

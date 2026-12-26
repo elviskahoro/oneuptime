@@ -168,6 +168,11 @@ pub struct ClickHouseConfig {
     /// release's read pool and ingest pool split them; none reads from `url`
     /// too.
     pub read_endpoint: Option<ClickHouseReadEndpoint>,
+    /// The Hotdata tenant to run this client's statements on instead of
+    /// ClickHouse (`CLICKHOUSE_BACKEND=hotdata`): queries go through
+    /// Hotdata's clickhouse dialect and inserts are loads. `None` (the
+    /// default) is ClickHouse.
+    pub hotdata: Option<crate::hotdata::HotdataConfig>,
 }
 
 /// Requests other than inserts open at once, by default (Node's 100).
@@ -204,6 +209,7 @@ impl std::fmt::Debug for ClickHouseConfig {
             .field("idle_connection_ttl", &self.idle_connection_ttl)
             .field("read_ceilings", &self.read_ceilings)
             .field("read_endpoint", &self.read_endpoint)
+            .field("hotdata", &self.hotdata)
             .finish()
     }
 }
@@ -251,6 +257,7 @@ impl ClickHouseConfig {
             read_ceilings: Vec::new(),
             statement_settings: Vec::new(),
             read_endpoint: None,
+            hotdata: None,
         }
     }
 
@@ -300,6 +307,9 @@ impl ClickHouseConfig {
                     .map(|value| (setting, value))
             })
             .collect();
+        // `CLICKHOUSE_BACKEND=hotdata` runs this client's statements on
+        // Hotdata instead of ClickHouse (see the `hotdata` module).
+        self.hotdata = crate::hotdata::HotdataConfig::from_env(env, &mut warnings);
         warnings
     }
 }
@@ -616,7 +626,9 @@ pub struct BudgetedRows {
 /// them ([`ClickHouseClient::stream_statement_json_rows`]).
 #[derive(Debug)]
 pub struct JsonRowStream {
-    pub(super) response: reqwest::Response,
+    // `None` for a Hotdata answer, which arrives whole and is buffered
+    // in `buffer` instead of streamed from a socket.
+    pub(super) response: Option<reqwest::Response>,
     pub(super) buffer: Vec<u8>,
     // Where in the buffer the next line begins, and up to where no line ends.
     pub(super) unread: usize,
@@ -686,8 +698,11 @@ impl JsonRowStream {
         self.buffer.drain(..self.unread);
         self.searched = self.searched.saturating_sub(self.unread);
         self.unread = 0;
-        match self.response.chunk().await.map_err(no_answer)? {
-            Some(chunk) => self.buffer.extend_from_slice(&chunk),
+        match self.response.as_mut() {
+            Some(response) => match response.chunk().await.map_err(no_answer)? {
+                Some(chunk) => self.buffer.extend_from_slice(&chunk),
+                None => self.is_done = true,
+            },
             None => self.is_done = true,
         }
         Ok(())
@@ -1038,6 +1053,18 @@ impl ClickHouseClient {
     /// Health ping (`GET /ping`): of the primary, and of the read endpoint
     /// when there is one, as nothing can be read while it is down.
     pub async fn ping(&self) -> Result<(), ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // Hotdata has no `/ping`: a `SELECT 1` through the query API.
+            let started = Instant::now();
+            let result = async {
+                self.hotdata_query_rows("SELECT 1 AS ok", serde_json::Map::new())
+                    .await
+                    .map(|_| ())
+            }
+            .await;
+            record_ch_op("PING", started.elapsed(), &result);
+            return result;
+        }
         self.ping_at(&self.config.url).await?;
         let Some(read) = &self.config.read_endpoint else {
             return Ok(());
@@ -1124,6 +1151,17 @@ impl ClickHouseClient {
         sql: &str,
         extra_settings: &[(&str, &str)],
     ) -> Result<String, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // Reads run on Hotdata; DDL and writes are refused inside
+            // `hotdata_execute_raw` (schema is bootstrapped, writes are
+            // inserts). HTTP settings mean nothing there.
+            let _ = (path, extra_settings);
+            let op = db_metrics::summarize_sql_operation(sql);
+            let started = Instant::now();
+            let result = self.hotdata_execute_raw(sql).await;
+            record_ch_op(op, started.elapsed(), &result);
+            return result;
+        }
         let configured = &self.config.statement_settings;
         let named = extra_settings.iter().map(|(name, _)| *name);
         let named = named.chain(configured.iter().map(|(name, _)| *name));
@@ -1205,7 +1243,11 @@ impl ClickHouseClient {
         settings: &QuerySettings,
     ) -> Result<BudgetedRows, ClickHouseError> {
         let mut answer = self.stream_statement_json_rows(statement, settings).await?;
-        let is_complete = !answer.bounds.stopped(answer.response.headers());
+        let headers = answer
+            .response
+            .as_ref()
+            .map_or_else(reqwest::header::HeaderMap::new, |r| r.headers().clone());
+        let is_complete = !answer.bounds.stopped(&headers);
         let mut rows = Vec::new();
         while let Some(row) = answer.next_row().outside().await? {
             rows.push(row);
@@ -1268,6 +1310,14 @@ impl ClickHouseClient {
         statements: &RowDeletionStatements,
         settings: &QuerySettings,
     ) -> Result<RowDeletionKind, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // Hotdata deletes by logical key through loads, not by WHERE;
+            // retention/erasure jobs must say so instead of deleting nothing.
+            return Err(ClickHouseError::Protocol(format!(
+                "Hotdata backend does not support row deletion on {} yet",
+                statements.table
+            )));
+        }
         let skip_lightweight = {
             let guard = self.lightweight_delete_refused_until.lock();
             guard
@@ -1317,6 +1367,30 @@ impl ClickHouseClient {
         statement: &Statement,
         settings: &QuerySettings,
     ) -> Result<JsonRowStream, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // Hotdata answers arrive whole: run the statement through the
+            // buffered path and hand its lines back as the stream.
+            let op = db_metrics::summarize_sql_operation(&statement.sql);
+            let started = Instant::now();
+            let result: Result<JsonRowStream, ClickHouseError> = async {
+                let text = self
+                    .execute_statement_with_format(statement, settings, Some("JSONEachRow"), &[])
+                    .await?;
+                let turn = self.request_turn().await?;
+                Ok(JsonRowStream {
+                    response: None,
+                    buffer: text.into_bytes(),
+                    unread: 0,
+                    searched: 0,
+                    is_done: true,
+                    bounds: self.read_bounds(statement, settings),
+                    _turn: turn,
+                })
+            }
+            .await;
+            record_ch_op(op, started.elapsed(), &result);
+            return result.map_err(|error| self.read_bounds(statement, settings).told(error));
+        }
         let op = db_metrics::summarize_sql_operation(&statement.sql);
         let started = Instant::now();
         let result = async {
@@ -1331,7 +1405,7 @@ impl ClickHouseClient {
                 return Err(refusal_in(response).outside().await);
             }
             Ok(JsonRowStream {
-                response,
+                response: Some(response),
                 buffer: Vec::new(),
                 unread: 0,
                 searched: 0,
@@ -1426,6 +1500,32 @@ impl ClickHouseClient {
         format: Option<&str>,
         extra_http_params: &[(&str, &str)],
     ) -> Result<String, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // The same statement on Hotdata: placeholders bind server-side,
+            // `{x:Identifier}` is inlined, HTTP-only params are dropped.
+            let op = db_metrics::summarize_sql_operation(&statement.sql);
+            let started = Instant::now();
+            let result: Result<String, ClickHouseError> = async {
+                let _turn = self.request_turn().await?;
+                let sql = statement_with_settings(statement, settings);
+                let (sql, params) =
+                    crate::hotdata::inline_identifier_params(&sql, &statement.params);
+                let types = placeholder_types(&sql);
+                let rewritten = crate::hotdata::rewrite_for_hotdata(&sql);
+                let rows = self
+                    .hotdata_query_rows(&rewritten, crate::hotdata::encode_params(&params, &types))
+                    .await?;
+                let mut out = String::new();
+                for row in &rows {
+                    out.push_str(&row.to_string());
+                    out.push('\n');
+                }
+                Ok(out)
+            }
+            .await;
+            record_ch_op(op, started.elapsed(), &result);
+            return result.map_err(|error| self.read_bounds(statement, settings).told(error));
+        }
         let op = db_metrics::summarize_sql_operation(&statement.sql);
         let started = Instant::now();
         let result = async {
@@ -1461,6 +1561,12 @@ impl ClickHouseClient {
         sql: &str,
         max_execution_time_secs: u64,
     ) -> Result<Vec<T>, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // No HTTP `readonly`/`max_execution_time` on Hotdata; the read
+            // itself is the same.
+            let clean = sql.trim().trim_end_matches(';').trim();
+            return self.query_json_rows(clean).await;
+        }
         let clean = sql.trim().trim_end_matches(';').trim();
         let query = format!("{clean} FORMAT JSONEachRow");
         let timeout_str = max_execution_time_secs.to_string();
@@ -1510,6 +1616,20 @@ impl ClickHouseClient {
         sql: &str,
         settings: &[(&str, &str)],
     ) -> Result<String, ClickHouseError> {
+        if self.config.hotdata.is_some() {
+            // The statement as written (its own FORMAT included); HTTP
+            // settings are dropped inside the Hotdata raw path.
+            let _ = settings;
+            let op = db_metrics::summarize_sql_operation(sql);
+            let started = Instant::now();
+            let result = async {
+                let _turn = self.request_turn().await?;
+                self.hotdata_execute_raw(sql).await
+            }
+            .await;
+            record_ch_op(op, started.elapsed(), &result);
+            return result;
+        }
         let mut pairs: Vec<(&str, &str)> = Vec::with_capacity(settings.len() + 1);
         pairs.push(("database", self.config.database.as_str()));
         pairs.extend_from_slice(settings);
@@ -1566,6 +1686,35 @@ impl ClickHouseClient {
         // into that table and does nothing else.
         for part in table.splitn(2, '.') {
             bare_identifier(part)?;
+        }
+        if self.config.hotdata.is_some() {
+            // A Hotdata load, not a ClickHouse insert: no compression or
+            // insert settings, and the metrics/observers a taken insert
+            // reports are the same.
+            let _ = insert_settings;
+            let started = Instant::now();
+            let insert_res: Result<(), ClickHouseError> = async {
+                let _turn = self.insert_turn().await?;
+                match self.hotdata_insert(table, ndjson_bytes).await {
+                    Ok(()) => {
+                        let collection = [("db.collection.name", collection_name(table))];
+                        telemetry_ingest::PERSISTED_ROWS
+                            .add(ndjson_row_count(ndjson_bytes) as f64, &collection);
+                        telemetry_ingest::PERSISTED_BYTES
+                            .add(ndjson_bytes.len() as f64, &collection);
+                        crate::insert_refusals::clear(table);
+                        self.notify_insert_accepted(table, ndjson_bytes);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        crate::insert_refusals::record(table, &error);
+                        Err(error)
+                    }
+                }
+            }
+            .await;
+            record_ch_op("INSERT", started.elapsed(), &insert_res);
+            return insert_res;
         }
         let compression = self.config.insert_compression;
         let body = compress_insert_body(ndjson_bytes, compression)?;

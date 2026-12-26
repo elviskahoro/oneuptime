@@ -212,6 +212,14 @@ pub fn clickhouse_config_from_settings(
     cfg.password = settings.password.clone();
     cfg.tls_ca_pem = settings.tls.as_ref().map(|t| t.ca_pem.clone());
     cfg.tls_client_pem = settings.tls.as_ref().and_then(|t| t.client_pem.clone());
+    if let Some(hotdata) = &settings.hotdata {
+        cfg.hotdata = Some(ou_db_ch::HotdataConfig {
+            api_url: hotdata.api_url.clone(),
+            api_key: hotdata.api_key.clone(),
+            workspace_id: hotdata.workspace_id.clone(),
+            database_id: hotdata.database_id.clone(),
+        });
+    }
     cfg
 }
 

@@ -789,6 +789,16 @@ pub fn clickhouse_client_with_env(
     // reads go when CLICKHOUSE_READ_HOST names an endpoint (#14692).
     let mut warnings = config.apply_env(env);
     config.read_endpoint = settings.read_endpoint(env, &mut warnings);
+    // The settings' Hotdata tenant (`CLICKHOUSE_BACKEND=hotdata` in
+    // `DatastoreConfig::from_env`) wins over the env the client read.
+    if let Some(hotdata) = &settings.hotdata {
+        config.hotdata = Some(ou_db_ch::HotdataConfig {
+            api_url: hotdata.api_url.clone(),
+            api_key: hotdata.api_key.clone(),
+            workspace_id: hotdata.workspace_id.clone(),
+            database_id: hotdata.database_id.clone(),
+        });
+    }
     for warning in warnings {
         tracing::warn!(key = %warning.key, "{}", warning.message);
     }

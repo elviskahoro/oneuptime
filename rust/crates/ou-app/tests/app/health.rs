@@ -26,6 +26,7 @@ fn unreachable() -> TestResult<Datastores> {
             cluster: String::new(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         })?,
         cache: None,
         blob: ou_blob::BlobStore::from_config(&ou_blob::BlobBackendConfig::Memory)?,
