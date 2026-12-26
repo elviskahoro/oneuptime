@@ -103,3 +103,20 @@ cargo test -p ou-db-ch hotdata::
 # Live round-trip against a real Hotdata database (Infisical `dev`):
 HOTDATA_LIVE_TEST=1 cargo test -p ou-db-ch --test hotdata_live -- --nocapture
 ```
+
+## Full-stack e2e (RWX)
+
+`.rwx/hotdata-e2e.yml` runs `Scripts/hotdata-e2e.sh` on an 8 CPU / 32 GB
+RWX runner: it builds the server, boots it with
+`CLICKHOUSE_BACKEND=hotdata` against Neon Postgres and a
+[modal-redis](https://github.com/elviskahoro/bristol-ventures/tree/main/python/modal-redis)
+Valkey (no Docker, no in-task services), seeds a project + ingestion key,
+POSTs real OTLP logs to `/otlp/v1/logs`, and reads them back from Hotdata
+(asserting bodies and attribute maps). Run secrets come from the RWX
+vault (`hotdata-*`, `neon-*`, `modal-redis-*`).
+
+Verified 2026-12-26: run
+<https://cloud.rwx.com/isabelmay/runs/01a2b49ea6bd71439439ac3a0ebf7721>
+boots (migrations on Neon, Hotdata schema sync), accepts the ingest
+(HTTP 200), and reads both logs back from Hotdata with their per-row
+attribute keys intact (`READBACK OK`).
