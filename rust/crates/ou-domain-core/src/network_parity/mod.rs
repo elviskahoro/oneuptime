@@ -147,6 +147,14 @@ pub fn clickhouse_client_from_env(env: &EnvSource) -> Option<ClickHouseClient> {
         cfg.tls_ca_pem = Some(tls.ca_pem);
         cfg.tls_client_pem = tls.client_pem;
     }
+    if let Some(hotdata) = &ds.clickhouse.hotdata {
+        cfg.hotdata = Some(ou_db_ch::HotdataConfig {
+            api_url: hotdata.api_url.clone(),
+            api_key: hotdata.api_key.clone(),
+            workspace_id: hotdata.workspace_id.clone(),
+            database_id: hotdata.database_id.clone(),
+        });
+    }
     ClickHouseClient::new(cfg).ok()
 }
 
