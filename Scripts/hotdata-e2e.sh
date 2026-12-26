@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Full-stack Hotdata e2e for RWX: build the server, boot it with
+# CLICKHOUSE_BACKEND=hotdata against in-task Postgres + Valkey, seed a
+# project + ingestion key, POST real OTLP logs through the production
+# ingest path, and read them back from Hotdata. HOTDATA_* come from the
+# RWX vault (see .rwx/hotdata-e2e.yml). Prints READBACK OK on success.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+echo "== head $(git rev-parse --short HEAD)"
+
+echo "== packages"
+if ! command -v psql >/dev/null || ! (command -v valkey-server >/dev/null || command -v redis-server >/dev/null); then
+  SUDO=""; [ "$(id -u)" != "0" ] && SUDO="sudo -n"
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq postgresql redis-server curl 2>&1 | tail -n 5
+fi
+if ! command -v cargo >/dev/null; then
+  echo "== rustup"
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable >/tmp/rustup.log 2>&1
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+cargo --version
+
+echo "== postgres (initdb in /tmp/pgdata, port 5433)"
+PGBIN="$(ls -d /usr/lib/postgresql/*/bin | tail -n 1)"
+if [ ! -d /tmp/pgdata ]; then
+  mkdir -p /tmp/pgdata && chown postgres:postgres /tmp/pgdata
+  su postgres -c "$PGBIN/initdb -D /tmp/pgdata -U oneuptime --auth=trust" >/tmp/pg-init.log 2>&1
+fi
+su postgres -c "$PGBIN/pg_ctl -D /tmp/pgdata status" >/dev/null 2>&1 || \
+  su postgres -c "$PGBIN/pg_ctl -D /tmp/pgdata -o '-p 5433 -k /tmp' -l /tmp/pg.log start"
+for i in $(seq 1 30); do
+  "$PGBIN/pg_isready" -h 127.0.0.1 -p 5433 -U oneuptime >/dev/null 2>&1 && break
+  sleep 1
+done
+psql -h 127.0.0.1 -p 5433 -U oneuptime -tc "SELECT 1 FROM pg_database WHERE datname='oneuptime'" | grep -q 1 || \
+  psql -h 127.0.0.1 -p 5433 -U oneuptime -c "CREATE DATABASE oneuptime"
+
+echo "== valkey/redis (port 6379)"
+if ! redis-cli -p 6379 ping >/dev/null 2>&1; then
+  SRV="$(command -v valkey-server || command -v redis-server)"
+  setsid "$SRV" --daemonize no --protected-mode no --port 6379 --save '' --appendonly no >/tmp/valkey.log 2>&1 < /dev/null &
+  for i in $(seq 1 20); do redis-cli -p 6379 ping >/dev/null 2>&1 && break; sleep 1; done
+fi
+redis-cli -p 6379 ping
+
+echo "== build oneuptime binary"
+cd rust
+CARGO_INCREMENTAL=0 cargo build -p oneuptime 2>&1 | tail -n 5
+BIN="$PWD/target/debug/oneuptime"
+ls -la "$BIN"
+cd "$(git rev-parse --show-toplevel)"
+
+echo "== boot server (hotdata backend)"
+export DATABASE_HOST=127.0.0.1 DATABASE_PORT=5433 DATABASE_USERNAME=oneuptime \
+  DATABASE_PASSWORD=oneuptime DATABASE_NAME=oneuptime \
+  DATABASE_SSL_ENABLED=false DATABASE_SSL_REJECT_UNAUTHORIZED=false \
+  VALKEY_HOST=127.0.0.1 VALKEY_PORT=6379 VALKEY_USERNAME= VALKEY_PASSWORD= \
+  CLICKHOUSE_BACKEND=hotdata APP_PORT=3002 PORT=3002
+setsid "$BIN" >/tmp/oneuptime.log 2>&1 < /dev/null &
+SERVER_PID=$!
+trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+READY=0
+for i in $(seq 1 120); do
+  if curl -fsS http://127.0.0.1:3002/status/ready >/dev/null 2>&1; then
+    echo "READY after ~$((i*2))s"; READY=1; break
+  fi
+  sleep 2
+done
+if [ "$READY" != 1 ]; then echo "NOT READY; log tail:"; tail -n 100 /tmp/oneuptime.log; exit 11; fi
+grep -iE "hotdata|schema sync" /tmp/oneuptime.log | tail -n 10 || true
+
+echo "== seed project + ingestion key"
+PROJECT_ID="22222222-2222-4222-8222-222222222222"
+KEY_ID="33333333-3333-4333-8333-333333333333"
+SECRET="hotdata-e2e-secret-key"
+psql -h 127.0.0.1 -p 5433 -U oneuptime -d oneuptime -v ON_ERROR_STOP=1 <<SQL
+INSERT INTO "Project" (_id, version, name, slug)
+VALUES ('$PROJECT_ID', 1, 'Hotdata E2E', 'hotdata-e2e')
+ON CONFLICT (_id) DO NOTHING;
+INSERT INTO "TelemetryIngestionKey" (_id, version, "projectId", name, "secretKey", "keyType", "isEnabled")
+VALUES ('$KEY_ID', 1, '$PROJECT_ID', 'e2e', '$SECRET', 'Server', true)
+ON CONFLICT (_id) DO NOTHING;
+SQL
+
+echo "== POST /otlp/v1/logs (production ingest path)"
+curl -sS -X POST http://127.0.0.1:3002/otlp/v1/logs \
+  -H "x-oneuptime-token: $SECRET" -H 'Content-Type: application/json' \
+  -d '{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"hd-e2e"}}]},"scopeLogs":[{"scope":{},"logRecords":[
+    {"timeUnixNano":"1704067200000000000","severityNumber":9,"severityText":"INFO","body":{"stringValue":"hotdata pipeline ingest one"},"attributes":[{"key":"region","value":{"stringValue":"eu-west-1"}},{"key":"user.id","value":{"intValue":"42"}}]},
+    {"timeUnixNano":"1704067260000000000","severityNumber":17,"severityText":"ERROR","body":{"stringValue":"hotdata pipeline ingest two"},"attributes":[{"key":"k8s.namespace","value":{"stringValue":"prod"}},{"key":"region","value":{"stringValue":"us-east-1"}}]}
+  ]}]}]}'
+echo
+
+echo "== wait for ingest flush"
+sleep 10
+grep -iE "error|refus" /tmp/oneuptime.log | tail -n 20 || true
+
+echo "== read back from Hotdata"
+python3 - <<PY
+import json, os, urllib.request, urllib.error
+key = os.environ["HOTDATA_API_KEY"]; ws = os.environ["HOTDATA_WORKSPACE_ID"]; db = os.environ["HOTDATA_DATABASE_ID"]
+sql = "SELECT _id, body, attributes FROM logitemv3 WHERE projectId = '$PROJECT_ID' ORDER BY timeUnixNano"
+body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
+req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
+req.add_header("Authorization", f"Bearer {key}")
+req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
+req.add_header("Content-Type", "application/json")
+try:
+    with urllib.request.urlopen(req, timeout=90) as r:
+        data = json.loads(r.read())
+except urllib.error.HTTPError as e:
+    print("HTTP", e.code, e.read()[:600]); raise SystemExit(10)
+rows = data.get("rows", [])
+print("rows:", rows)
+assert len(rows) >= 2, "expected the two ingested logs"
+flats = [json.dumps(r) for r in rows]
+assert any("eu-west-1" in f and "42" in f for f in flats), flats
+assert any("prod" in f and "us-east-1" in f for f in flats), flats
+print("READBACK OK")
+PY
+echo "HOTDATA E2E PASSED"
