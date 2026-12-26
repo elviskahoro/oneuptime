@@ -66,7 +66,9 @@ grep -iE "hotdata|schema sync" /tmp/oneuptime.log | tail -n 10 || true
 echo "== seed project + ingestion key"
 PROJECT_ID="22222222-2222-4222-8222-222222222222"
 KEY_ID="33333333-3333-4333-8333-333333333333"
-SECRET="hotdata-e2e-secret-key"
+# Presented keys must be UUID-shaped: ou-telemetry's resolve() refuses any
+# token that is not a UUID before it ever queries.
+SECRET="44444444-4444-4444-8444-444444444444"
 # A presented key is found by secretKeyHash = hex(sha256(ENCRYPTION_SECRET + key))
 # (ou-telemetry ingestion_keys), so seed the hash the server will compute.
 SECRET_HASH="$(printf '%s' "${ENCRYPTION_SECRET}${SECRET}" | sha256sum | cut -d' ' -f1)"
