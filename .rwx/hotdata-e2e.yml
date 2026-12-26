@@ -22,4 +22,11 @@ tasks:
       HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
       HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
       HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
+      NEON_HOST: ${{ secrets.neon-host }}
+      NEON_PORT: ${{ secrets.neon-port }}
+      NEON_DATABASE: ${{ secrets.neon-database }}
+      NEON_ROLE: ${{ secrets.neon-role }}
+      NEON_PASSWORD: ${{ secrets.neon-password }}
+      MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
+      MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
     run: bash Scripts/hotdata-e2e.sh

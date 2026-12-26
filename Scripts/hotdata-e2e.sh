@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Full-stack Hotdata e2e for RWX: build the server, boot it with
-# CLICKHOUSE_BACKEND=hotdata against in-task Postgres + Valkey, seed a
-# project + ingestion key, POST real OTLP logs through the production
-# ingest path, and read them back from Hotdata. HOTDATA_* come from the
+# CLICKHOUSE_BACKEND=hotdata against Neon Postgres and modal-redis
+# (python/modal-redis in bristol-ventures), seed a project + ingestion
+# key, POST real OTLP logs through the production ingest path, and read
+# them back from Hotdata. HOTDATA_*/NEON_*/MODAL_REDIS_* come from the
 # RWX vault (see .rwx/hotdata-e2e.yml). Prints READBACK OK on success.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 echo "== head $(git rev-parse --short HEAD)"
 
-echo "== packages"
-if ! command -v psql >/dev/null || ! (command -v valkey-server >/dev/null || command -v redis-server >/dev/null); then
+echo "== packages (psql client only; Postgres is Neon, Valkey is modal-redis)"
+if ! command -v psql >/dev/null; then
   SUDO=""; [ "$(id -u)" != "0" ] && SUDO="sudo -n"
-  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq postgresql redis-server curl 2>&1 | tail -n 5
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq postgresql-client curl 2>&1 | tail -n 5
 fi
+export PGSSLMODE=require
 if ! command -v cargo >/dev/null; then
   echo "== rustup"
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable >/tmp/rustup.log 2>&1
@@ -20,30 +22,19 @@ if ! command -v cargo >/dev/null; then
 fi
 cargo --version
 
-echo "== postgres (initdb as task user in /tmp/pgdata, port 5433)"
-# RWX tasks run unprivileged: no su to the postgres user, so initdb runs
-# as the task user (initdb refuses only root, which we are not).
-PGBIN="$(ls -d /usr/lib/postgresql/*/bin | tail -n 1)"
-if [ ! -d /tmp/pgdata ]; then
-  mkdir -p /tmp/pgdata
-  "$PGBIN/initdb" -D /tmp/pgdata -U oneuptime --auth=trust >/tmp/pg-init.log 2>&1 || { cat /tmp/pg-init.log; exit 12; }
-fi
-"$PGBIN/pg_ctl" -D /tmp/pgdata status >/dev/null 2>&1 || \
-  "$PGBIN/pg_ctl" -D /tmp/pgdata -o '-p 5433 -k /tmp' -l /tmp/pg.log start
-for i in $(seq 1 30); do
-  "$PGBIN/pg_isready" -h 127.0.0.1 -p 5433 -U oneuptime >/dev/null 2>&1 && break
-  sleep 1
-done
-psql -h 127.0.0.1 -p 5433 -U oneuptime -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='oneuptime'" | grep -q 1 || \
-  psql -h 127.0.0.1 -p 5433 -U oneuptime -d postgres -c "CREATE DATABASE oneuptime"
+echo "== neon reachability"
+PGPASSWORD="$NEON_PASSWORD" psql -h "$NEON_HOST" -p "$NEON_PORT" -U "$NEON_ROLE" -d "$NEON_DATABASE" -tAc "SELECT 1" | grep -q 1 || { echo "NEON UNREACHABLE"; exit 12; }
+echo "neon ok"
 
-echo "== valkey/redis (port 6379)"
-if ! redis-cli -p 6379 ping >/dev/null 2>&1; then
-  SRV="$(command -v valkey-server || command -v redis-server)"
-  setsid "$SRV" --daemonize no --protected-mode no --port 6379 --save '' --appendonly no >/tmp/valkey.log 2>&1 < /dev/null &
-  for i in $(seq 1 20); do redis-cli -p 6379 ping >/dev/null 2>&1 && break; sleep 1; done
-fi
-redis-cli -p 6379 ping
+echo "== modal-redis reachability (RESP PING)"
+python3 - <<PY
+import socket
+s = socket.create_connection(("$MODAL_REDIS_HOST", int("$MODAL_REDIS_PORT")), timeout=20)
+s.sendall(b"*1\r\n\$4\r\nPING\r\n")
+reply = s.recv(200)
+print("modal-redis ping:", reply)
+assert b"PONG" in reply
+PY
 
 echo "== build oneuptime binary"
 cd rust
@@ -53,10 +44,10 @@ ls -la "$BIN"
 cd "$(git rev-parse --show-toplevel)"
 
 echo "== boot server (hotdata backend)"
-export DATABASE_HOST=127.0.0.1 DATABASE_PORT=5433 DATABASE_USERNAME=oneuptime \
-  DATABASE_PASSWORD=oneuptime DATABASE_NAME=oneuptime \
-  DATABASE_SSL_ENABLED=false DATABASE_SSL_REJECT_UNAUTHORIZED=false \
-  VALKEY_HOST=127.0.0.1 VALKEY_PORT=6379 VALKEY_USERNAME= VALKEY_PASSWORD= \
+export DATABASE_HOST="$NEON_HOST" DATABASE_PORT="$NEON_PORT" DATABASE_USERNAME="$NEON_ROLE" \
+  DATABASE_PASSWORD="$NEON_PASSWORD" DATABASE_NAME="$NEON_DATABASE" \
+  DATABASE_SSL_ENABLED=true DATABASE_SSL_REJECT_UNAUTHORIZED=false \
+  VALKEY_HOST="$MODAL_REDIS_HOST" VALKEY_PORT="$MODAL_REDIS_PORT" VALKEY_USERNAME= VALKEY_PASSWORD= \
   CLICKHOUSE_BACKEND=hotdata APP_PORT=3002 PORT=3002
 setsid "$BIN" >/tmp/oneuptime.log 2>&1 < /dev/null &
 SERVER_PID=$!
@@ -75,7 +66,7 @@ echo "== seed project + ingestion key"
 PROJECT_ID="22222222-2222-4222-8222-222222222222"
 KEY_ID="33333333-3333-4333-8333-333333333333"
 SECRET="hotdata-e2e-secret-key"
-psql -h 127.0.0.1 -p 5433 -U oneuptime -d oneuptime -v ON_ERROR_STOP=1 <<SQL
+PGPASSWORD="$NEON_PASSWORD" psql -h "$NEON_HOST" -p "$NEON_PORT" -U "$NEON_ROLE" -d "$NEON_DATABASE" -v ON_ERROR_STOP=1 <<SQL
 INSERT INTO "Project" (_id, version, name, slug)
 VALUES ('$PROJECT_ID', 1, 'Hotdata E2E', 'hotdata-e2e')
 ON CONFLICT (_id) DO NOTHING;
