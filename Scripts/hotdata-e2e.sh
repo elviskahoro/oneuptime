@@ -20,14 +20,16 @@ if ! command -v cargo >/dev/null; then
 fi
 cargo --version
 
-echo "== postgres (initdb in /tmp/pgdata, port 5433)"
+echo "== postgres (initdb as task user in /tmp/pgdata, port 5433)"
+# RWX tasks run unprivileged: no su to the postgres user, so initdb runs
+# as the task user (initdb refuses only root, which we are not).
 PGBIN="$(ls -d /usr/lib/postgresql/*/bin | tail -n 1)"
 if [ ! -d /tmp/pgdata ]; then
-  mkdir -p /tmp/pgdata && chown postgres:postgres /tmp/pgdata
-  su postgres -c "$PGBIN/initdb -D /tmp/pgdata -U oneuptime --auth=trust" >/tmp/pg-init.log 2>&1
+  mkdir -p /tmp/pgdata
+  "$PGBIN/initdb" -D /tmp/pgdata -U oneuptime --auth=trust >/tmp/pg-init.log 2>&1 || { cat /tmp/pg-init.log; exit 12; }
 fi
-su postgres -c "$PGBIN/pg_ctl -D /tmp/pgdata status" >/dev/null 2>&1 || \
-  su postgres -c "$PGBIN/pg_ctl -D /tmp/pgdata -o '-p 5433 -k /tmp' -l /tmp/pg.log start"
+"$PGBIN/pg_ctl" -D /tmp/pgdata status >/dev/null 2>&1 || \
+  "$PGBIN/pg_ctl" -D /tmp/pgdata -o '-p 5433 -k /tmp' -l /tmp/pg.log start
 for i in $(seq 1 30); do
   "$PGBIN/pg_isready" -h 127.0.0.1 -p 5433 -U oneuptime >/dev/null 2>&1 && break
   sleep 1
