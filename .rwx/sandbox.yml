@@ -1,0 +1,20 @@
+on:
+  cli:
+    init:
+      commit-sha: ${{ event.git.sha }}
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.3
+
+tasks:
+  - key: code
+    call: git/clone 2.4.1
+    with:
+      preserve-git-dir: true
+      repository: https://github.com/elviskahoro/oneuptime.git
+      ref: ${{ init.commit-sha }}
+
+  - key: sandbox
+    use: code
+    run: rwx-sandbox
