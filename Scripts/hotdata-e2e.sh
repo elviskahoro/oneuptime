@@ -5,7 +5,7 @@
 # key, POST real OTLP logs through the production ingest path, and read
 # them back from Hotdata. HOTDATA_*/NEON_*/MODAL_REDIS_* come from the
 # RWX vault (see .rwx/hotdata-e2e.yml). Prints READBACK OK on success.
-set -uo pipefail
+set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 echo "== head $(git rev-parse --short HEAD)"
 
@@ -48,7 +48,8 @@ export DATABASE_HOST="$NEON_HOST" DATABASE_PORT="$NEON_PORT" DATABASE_USERNAME="
   DATABASE_PASSWORD="$NEON_PASSWORD" DATABASE_NAME="$NEON_DATABASE" \
   DATABASE_SSL_ENABLED=true DATABASE_SSL_REJECT_UNAUTHORIZED=false \
   VALKEY_HOST="$MODAL_REDIS_HOST" VALKEY_PORT="$MODAL_REDIS_PORT" VALKEY_USERNAME= VALKEY_PASSWORD= \
-  CLICKHOUSE_BACKEND=hotdata APP_PORT=3002 PORT=3002
+  CLICKHOUSE_BACKEND=hotdata APP_PORT=3002 PORT=3002 \
+  ENCRYPTION_SECRET="hotdata-e2e-encryption-secret"
 setsid "$BIN" >/tmp/oneuptime.log 2>&1 < /dev/null &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
@@ -66,44 +67,52 @@ echo "== seed project + ingestion key"
 PROJECT_ID="22222222-2222-4222-8222-222222222222"
 KEY_ID="33333333-3333-4333-8333-333333333333"
 SECRET="hotdata-e2e-secret-key"
+# A presented key is found by secretKeyHash = hex(sha256(ENCRYPTION_SECRET + key))
+# (ou-telemetry ingestion_keys), so seed the hash the server will compute.
+SECRET_HASH="$(printf '%s' "${ENCRYPTION_SECRET}${SECRET}" | sha256sum | cut -d' ' -f1)"
 PGPASSWORD="$NEON_PASSWORD" psql -h "$NEON_HOST" -p "$NEON_PORT" -U "$NEON_ROLE" -d "$NEON_DATABASE" -v ON_ERROR_STOP=1 <<SQL
 INSERT INTO "Project" (_id, version, name, slug)
 VALUES ('$PROJECT_ID', 1, 'Hotdata E2E', 'hotdata-e2e')
 ON CONFLICT (_id) DO NOTHING;
-INSERT INTO "TelemetryIngestionKey" (_id, version, "projectId", name, "secretKey", "keyType", "isEnabled")
-VALUES ('$KEY_ID', 1, '$PROJECT_ID', 'e2e', '$SECRET', 'Server', true)
-ON CONFLICT (_id) DO NOTHING;
+INSERT INTO "TelemetryIngestionKey" (_id, version, "projectId", name, "secretKey", "secretKeyHash", "keyType", "isEnabled")
+VALUES ('$KEY_ID', 1, '$PROJECT_ID', 'e2e', '$SECRET', '$SECRET_HASH', 'Server', true)
+ON CONFLICT (_id) DO UPDATE SET "secretKey" = EXCLUDED."secretKey", "secretKeyHash" = EXCLUDED."secretKeyHash", "isEnabled" = true;
 SQL
 
 echo "== POST /otlp/v1/logs (production ingest path)"
-curl -sS -X POST http://127.0.0.1:3002/otlp/v1/logs \
+RESP="$(curl -sS -w '\n%{http_code}' -X POST http://127.0.0.1:3002/otlp/v1/logs \
   -H "x-oneuptime-token: $SECRET" -H 'Content-Type: application/json' \
   -d '{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"hd-e2e"}}]},"scopeLogs":[{"scope":{},"logRecords":[
     {"timeUnixNano":"1704067200000000000","severityNumber":9,"severityText":"INFO","body":{"stringValue":"hotdata pipeline ingest one"},"attributes":[{"key":"region","value":{"stringValue":"eu-west-1"}},{"key":"user.id","value":{"intValue":"42"}}]},
     {"timeUnixNano":"1704067260000000000","severityNumber":17,"severityText":"ERROR","body":{"stringValue":"hotdata pipeline ingest two"},"attributes":[{"key":"k8s.namespace","value":{"stringValue":"prod"}},{"key":"region","value":{"stringValue":"us-east-1"}}]}
-  ]}]}]}'
-echo
+  ]}]}]}')"
+echo "ingest response: $RESP"
+CODE="$(printf '%s' "$RESP" | tail -n 1)"
+case "$CODE" in 200|201|202|204) ;; *) echo "INGEST FAILED http=$CODE"; exit 13;; esac
 
-echo "== wait for ingest flush"
-sleep 10
-grep -iE "error|refus" /tmp/oneuptime.log | tail -n 20 || true
-
-echo "== read back from Hotdata"
+echo "== wait for ingest flush + read back from Hotdata (poll)"
 python3 - <<PY
-import json, os, urllib.request, urllib.error
+import json, os, time, urllib.request, urllib.error
 key = os.environ["HOTDATA_API_KEY"]; ws = os.environ["HOTDATA_WORKSPACE_ID"]; db = os.environ["HOTDATA_DATABASE_ID"]
-sql = "SELECT _id, body, attributes FROM logitemv3 WHERE projectId = '$PROJECT_ID' ORDER BY timeUnixNano"
-body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
-req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
-req.add_header("Authorization", f"Bearer {key}")
-req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
-req.add_header("Content-Type", "application/json")
-try:
-    with urllib.request.urlopen(req, timeout=90) as r:
-        data = json.loads(r.read())
-except urllib.error.HTTPError as e:
-    print("HTTP", e.code, e.read()[:600]); raise SystemExit(10)
-rows = data.get("rows", [])
+# Unique body markers: reruns against the same Neon/Hotdata keep old rows.
+sql = "SELECT _id, body, attributes FROM logitemv3 WHERE projectId = '$PROJECT_ID' AND body LIKE '%hotdata pipeline ingest%' ORDER BY timeUnixNano"
+rows = []
+for attempt in range(18):
+    body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
+    req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        print("HTTP", e.code, e.read()[:600]); raise SystemExit(10)
+    rows = data.get("rows", [])
+    print(f"attempt {attempt}: {len(rows)} rows")
+    if len(rows) >= 2:
+        break
+    time.sleep(5)
 print("rows:", rows)
 assert len(rows) >= 2, "expected the two ingested logs"
 flats = [json.dumps(r) for r in rows]
@@ -112,3 +121,4 @@ assert any("prod" in f and "us-east-1" in f for f in flats), flats
 print("READBACK OK")
 PY
 echo "HOTDATA E2E PASSED"
+grep -iE "error|refus" /tmp/oneuptime.log | tail -n 20 || true
