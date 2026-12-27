@@ -29,9 +29,13 @@ tasks:
       SHA: ${{ init.sha }}
     run: |
       export PATH="$HOME/.cargo/bin:$PATH"
-      git init -q /tmp/src && cd /tmp/src
-      git remote add origin https://github.com/elviskahoro/oneuptime.git
-      git fetch -q --depth 1 origin "$SHA" && git checkout -q FETCH_HEAD
+      # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
+      # the build only needs rust/. Full/sha fetches take 7-9 min.
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
+      git sparse-checkout set rust .rwx Scripts
+      git checkout -q "$SHA"
       cd rust
       CARGO_INCREMENTAL=0 cargo build --release -p oneuptime 2>&1 | tail -n 5
       # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
@@ -61,7 +65,9 @@ tasks:
       MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
       MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
     run: |
-      git init -q /tmp/src && cd /tmp/src
-      git remote add origin https://github.com/elviskahoro/oneuptime.git
-      git fetch -q --depth 1 origin "${{ init.sha }}" && git checkout -q FETCH_HEAD
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "${{ init.sha }}" ] || git fetch -q --filter=blob:none origin "${{ init.sha }}"
+      git sparse-checkout set rust .rwx Scripts
+      git checkout -q "${{ init.sha }}"
       bash Scripts/hotdata-e2e.sh
