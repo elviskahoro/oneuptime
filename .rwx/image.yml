@@ -1,0 +1,64 @@
+# Builds the OneUptime server binary image for Modal (see deploy/modal/app.py).
+#   rwx image build .rwx/image.yml --target image --init sha=<commit> --push-to <ref>
+#   rwx run .rwx/image.yml --target e2e --init sha=<commit> --wait   (end-to-end check, no Modal)
+on:
+  cli:
+    init:
+      sha: ""
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: system
+    run: |
+      export DEBIAN_FRONTEND=noninteractive
+      sudo apt-get update
+      sudo apt-get install -y git curl ca-certificates build-essential pkg-config libssl-dev protobuf-compiler
+      curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+
+  - key: image
+    use: system
+    runner:
+      cpus: 16
+      memory: 64gb
+    timeout: 180m
+    env:
+      CI: "1"
+      SHA: ${{ init.sha }}
+    run: |
+      export PATH="$HOME/.cargo/bin:$PATH"
+      git clone https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src && git checkout "$SHA"
+      cd rust
+      CARGO_INCREMENTAL=0 cargo build --release -p oneuptime 2>&1 | tail -n 5
+      # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
+      # already in the ubuntu base). modal's add_python layers the runtime.
+      mkdir -p /tmp/stage/opt/oneuptime
+      cp target/release/oneuptime /tmp/stage/opt/oneuptime/oneuptime
+      chmod +x /tmp/stage/opt/oneuptime/oneuptime
+      ldd /tmp/stage/opt/oneuptime/oneuptime || true
+      /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
+      echo "/tmp/stage" > $RWX_IMAGE/workspace
+
+  - key: e2e
+    use: system
+    timeout: 60m
+    runner:
+      cpus: 8
+      memory: 32gb
+    env:
+      HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
+      HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
+      HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
+      NEON_HOST: ${{ secrets.neon-host }}
+      NEON_PORT: ${{ secrets.neon-port }}
+      NEON_DATABASE: ${{ secrets.neon-database }}
+      NEON_ROLE: ${{ secrets.neon-role }}
+      NEON_PASSWORD: ${{ secrets.neon-password }}
+      MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
+      MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
+    run: |
+      git clone https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src && git checkout "${{ init.sha }}" && bash Scripts/hotdata-e2e.sh

@@ -90,9 +90,10 @@ be left out of the stack (`--profile` / service selection stays yours).
 
 ## Deploying on Modal
 
-Not yet: this port is self-host first. A Modal follow-up issue tracks
-running the Rust services on Modal the way Langfuse/ClickStack moved
-their compute, reusing this backend unchanged.
+`deploy/modal/` runs the unified `oneuptime` binary on Modal (Neon
+Postgres, Hotdata analytics, modal-redis cache), the way Langfuse moved
+its compute. Image builds on RWX (`.rwx/image.yml`) push to Cloudflare's
+registry; `deploy/modal/deploy.sh` deploys. See `deploy/modal/README.md`.
 
 ## Verifying
 
