@@ -45,6 +45,11 @@ tasks:
       chmod +x /tmp/stage/opt/oneuptime/oneuptime
       ldd /tmp/stage/opt/oneuptime/oneuptime || true
       /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
+      # RWX snapshots the whole task filesystem as the final layer: without
+      # this cleanup the image carries /tmp/src + cargo target (~34 GB,
+      # measured) and registries reject the layer. Delete everything but
+      # the staged binary (whiteouts keep the layer small).
+      rm -rf /tmp/src "$CARGO_HOME/registry" "$CARGO_HOME/git"
       echo "/tmp/stage" > $RWX_IMAGE/workspace
 
   - key: e2e
