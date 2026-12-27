@@ -49,7 +49,7 @@ tasks:
       # this cleanup the image carries /tmp/src + cargo target (~34 GB,
       # measured) and registries reject the layer. Delete everything but
       # the staged binary (whiteouts keep the layer small).
-      rm -rf /tmp/src "$CARGO_HOME/registry" "$CARGO_HOME/git"
+      rm -rf /tmp/src "${CARGO_HOME:-$HOME/.cargo}/registry" "${CARGO_HOME:-$HOME/.cargo}/git"
       echo "/tmp/stage" > $RWX_IMAGE/workspace
 
   - key: e2e
