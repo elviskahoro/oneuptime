@@ -29,8 +29,9 @@ tasks:
       SHA: ${{ init.sha }}
     run: |
       export PATH="$HOME/.cargo/bin:$PATH"
-      git clone https://github.com/elviskahoro/oneuptime.git /tmp/src
-      cd /tmp/src && git checkout "$SHA"
+      git init -q /tmp/src && cd /tmp/src
+      git remote add origin https://github.com/elviskahoro/oneuptime.git
+      git fetch -q --depth 1 origin "$SHA" && git checkout -q FETCH_HEAD
       cd rust
       CARGO_INCREMENTAL=0 cargo build --release -p oneuptime 2>&1 | tail -n 5
       # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
@@ -60,5 +61,7 @@ tasks:
       MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
       MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
     run: |
-      git clone https://github.com/elviskahoro/oneuptime.git /tmp/src
-      cd /tmp/src && git checkout "${{ init.sha }}" && bash Scripts/hotdata-e2e.sh
+      git init -q /tmp/src && cd /tmp/src
+      git remote add origin https://github.com/elviskahoro/oneuptime.git
+      git fetch -q --depth 1 origin "${{ init.sha }}" && git checkout -q FETCH_HEAD
+      bash Scripts/hotdata-e2e.sh
