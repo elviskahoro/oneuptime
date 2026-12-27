@@ -16,10 +16,9 @@ import modal
 app = modal.App("oneuptime")
 secret = modal.Secret.from_name("oneuptime")
 
-# The registry password is short-lived, so deploy.sh refreshes the
-# `cf-registry` secret before each deploy.
+# GHCR pull credentials, refreshed by deploy.sh before each deploy.
 IMAGE_REF = os.environ.get("ONEUPTIME_IMAGE", "unset")  # only read at deploy time
-registry_secret = modal.Secret.from_name("cf-registry")
+registry_secret = modal.Secret.from_name("ghcr-registry")
 image = (
     modal.Image.from_registry(IMAGE_REF, secret=registry_secret, add_python="3.12")
     .workdir("/opt/oneuptime")
