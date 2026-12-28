@@ -10,6 +10,7 @@ modal secret create cf-registry REGISTRY_USERNAME=v1 REGISTRY_PASSWORD="$pw" --f
 # Keep Modal's runtime config aligned with RWX e2e/deploy secrets (same Neon +
 # Hotdata project). deploy.yml passes these when present.
 if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
+  # E2e Neon defaults until RWX repo secrets exist (see elviskahoro/oneuptime#4).
   : "${ENCRYPTION_SECRET:=hotdata-e2e-encryption-secret}"
   : "${ONEUPTIME_SECRET:=hotdata-e2e-oneuptime-secret}"
   modal secret create oneuptime \
