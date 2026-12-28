@@ -87,6 +87,8 @@ tasks:
       NEON_PASSWORD: ${{ secrets.neon-password }}
       MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
       MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
+      MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
     run: |
       git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
       cd /tmp/src

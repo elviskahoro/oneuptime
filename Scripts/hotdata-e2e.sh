@@ -26,6 +26,25 @@ echo "== neon reachability"
 PGPASSWORD="$NEON_PASSWORD" psql -h "$NEON_HOST" -p "$NEON_PORT" -U "$NEON_ROLE" -d "$NEON_DATABASE" -tAc "SELECT 1" | grep -q 1 || { echo "NEON UNREACHABLE"; exit 12; }
 echo "neon ok"
 
+echo "== wake modal-redis (tunnel address rotates; vault copy goes stale)"
+# The Redis tunnel host:port changes on every restart, so resolve it live:
+# ping the deployed Redis class (cold-starts it, re-publishes the address).
+if [ -n "${MODAL_TOKEN_ID:-}" ]; then
+  if ! python3 -m pip --version >/dev/null 2>&1; then
+    $SUDO apt-get install -y -qq python3-pip >/dev/null 2>&1 || true
+  fi
+  python3 -m pip install -q --break-system-packages modal >/dev/null 2>&1 || true
+  read -r MODAL_REDIS_HOST MODAL_REDIS_PORT <<<"$(python3 - <<'PY'
+import modal
+addr = modal.Cls.from_name("modal-redis", "Redis")().ping.remote()
+host, _, port = addr.rpartition(":")
+print(host, port)
+PY
+)"
+  export MODAL_REDIS_HOST MODAL_REDIS_PORT
+  echo "modal-redis resolved: $MODAL_REDIS_HOST:$MODAL_REDIS_PORT"
+fi
+
 echo "== modal-redis reachability (RESP PING)"
 python3 - <<PY
 import socket
