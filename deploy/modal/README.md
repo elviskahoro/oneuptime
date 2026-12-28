@@ -55,6 +55,13 @@ curl -fsS https://<app>.modal.run/status/ready
 ## Known gaps (inherited from HOTDATA.md)
 
 Row deletions, DDL/data migrations, `system.*` reads and materialized-view
-rollups are unsupported on the Hotdata backend and fail loudly. OTLP over
-gRPC (`:4317`) is not exposed by Modal's HTTP web_server; OTLP over HTTP
-works. Workers only run while a container is warm.
+rollups are unsupported on the Hotdata backend and fail loudly. Workers
+only run while a container is warm.
+
+OTLP over gRPC (`:4317`) cannot pass Modal's HTTP web_server proxy, so
+`app.py` also defines an always-warm `OtlpGrpc` class running a second
+binary instance behind a Modal TCP tunnel (unencrypted, like
+modal-redis). Read the live `host:port` from the `oneuptime-grpc-meta`
+Dict (or call `OtlpGrpc.ping`) and point gRPC exporters there; ingestion
+still authenticates via `x-oneuptime-token` metadata. Set
+`min_containers=0` on the class to disable this endpoint (and its cost).
