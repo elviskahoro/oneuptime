@@ -2,6 +2,11 @@
 #   rwx image build .rwx/image.yml --target image --init sha=<commit> --push-to <ref>
 #   rwx run .rwx/image.yml --target e2e --init sha=<commit> --wait   (end-to-end check, no Modal)
 on:
+  github:
+    push:
+      if: ${{ event.git.branch == 'hotdata-backend' || event.git.branch == 'main' }}
+      init:
+        sha: ${{ event.git.sha }}
   cli:
     init:
       sha: ""
