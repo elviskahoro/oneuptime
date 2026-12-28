@@ -62,7 +62,7 @@ tasks:
       export DEBIAN_FRONTEND=noninteractive
       curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
       sudo apt-get install -y -qq nodejs python3 make g++ >/dev/null
-      node Scripts/Docker/UpdateNpmCli.js
+      sudo node Scripts/Docker/UpdateNpmCli.js
       export GIT_SHA="$SHA" STAGE_ROOT=/tmp/stage
       time bash Scripts/modal-build-frontends.sh
       rm -rf /tmp/src
