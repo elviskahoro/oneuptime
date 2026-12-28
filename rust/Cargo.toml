@@ -318,3 +318,14 @@ strip = "symbols"
 # which also stops every other program on one.
 panic = "unwind"
 opt-level = "s"
+
+# Fast-compile profile for RWX image builds (Modal deploys): parallel
+# codegen across all cores and no LTO link tail. The release profile
+# above stays for packaged builds. Measured release build: 18m02s.
+[profile.ci]
+inherits = "release"
+opt-level = 2
+codegen-units = 16
+lto = false
+debug = 0
+incremental = false
