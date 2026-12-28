@@ -62,9 +62,7 @@ tasks:
       TIME_LIMIT: 2m
     run: |
       export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${{ init.sha }}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="${{ init.sha }}" bash -s -- /tmp/src deploy/bombadil
       cd /tmp/src
-      [ "$(git rev-parse HEAD)" = "${{ init.sha }}" ] || git fetch -q --filter=blob:none origin "${{ init.sha }}"
-      git sparse-checkout set deploy/bombadil
-      git checkout -q "${{ init.sha }}"
       timeout 1100 bash deploy/bombadil/run.sh < /dev/null

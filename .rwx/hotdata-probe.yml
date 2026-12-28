@@ -11,8 +11,8 @@ tasks:
       HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
       HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
     run: |
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
+      SHA=$(git ls-remote -q https://github.com/elviskahoro/oneuptime.git refs/heads/main | cut -f1)
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="$SHA" bash -s -- /tmp/src Scripts
       cd /tmp/src
-      git sparse-checkout set Scripts
-      git checkout -q main
       bash Scripts/hotdata-probe.sh

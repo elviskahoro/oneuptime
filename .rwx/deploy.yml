@@ -47,13 +47,10 @@ tasks:
     run: |
       export PATH="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$HOME/.cargo/bin:$PATH"
       export RUSTUP_AUTO_SELF_UPDATE=disable
-      # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
-      # the build only needs rust/. Full/sha fetches take 7-9 min.
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
+      # One commit + sparse paths only (Scripts/rwx-clone-at-sha.sh).
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="$SHA" bash -s -- /tmp/src rust .rwx Scripts packages
       cd /tmp/src
-      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
-      git sparse-checkout set rust .rwx Scripts packages
-      git checkout -q "$SHA"
       cd rust
       export SCCACHE_DIR="$HOME/.cache/sccache" RUSTC_WRAPPER=sccache
       export RUSTFLAGS="-C link-arg=-fuse-ld=mold"
@@ -129,12 +126,10 @@ tasks:
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
       export DATABASE_HOST="$NEON_HOST" DATABASE_PORT="$NEON_PORT" DATABASE_USERNAME="$NEON_ROLE" \
         DATABASE_PASSWORD="$NEON_PASSWORD" DATABASE_NAME="$NEON_DATABASE"
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal
       cd /tmp/deploy-src
-      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
-      git sparse-checkout set deploy/modal
-      git checkout -q "$SHA"
-      git fetch -q origin main
+      git fetch -q --depth 1 origin main
       git checkout -q origin/main -- deploy/modal Scripts/modal-hotdata-verify.sh Scripts/resolve-oneuptime-runtime-secrets.sh
       sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm postgresql-client curl >/dev/null
       python3 -m pip install -q --break-system-packages modal
