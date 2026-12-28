@@ -11,6 +11,7 @@ on:
   cli:
     init:
       sha: ""
+      origin: "https://elviskahoro--oneuptime-web.us-east.modal.run"
 
 tool-cache:
   vault: oneuptime-modal
@@ -96,3 +97,26 @@ tasks:
       git sparse-checkout set rust .rwx Scripts
       git checkout -q "${{ init.sha }}"
       bash Scripts/hotdata-e2e.sh
+
+  - key: modal-verify
+    use: system
+    timeout: 30m
+    env:
+      ONEUPTIME_ORIGIN: ${{ init.origin }}
+      HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
+      HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
+      HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
+      NEON_HOST: ${{ secrets.neon-host }}
+      NEON_PORT: ${{ secrets.neon-port }}
+      NEON_DATABASE: ${{ secrets.neon-database }}
+      NEON_ROLE: ${{ secrets.neon-role }}
+      NEON_PASSWORD: ${{ secrets.neon-password }}
+      MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+    run: |
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "${{ init.sha }}" ] || git fetch -q --filter=blob:none origin "${{ init.sha }}"
+      git sparse-checkout set Scripts
+      git checkout -q "${{ init.sha }}"
+      bash Scripts/modal-hotdata-verify.sh

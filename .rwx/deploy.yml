@@ -106,15 +106,25 @@ tasks:
       CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
       MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+      HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
+      HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
+      HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
+      NEON_HOST: ${{ secrets.neon-host }}
+      NEON_PORT: ${{ secrets.neon-port }}
+      NEON_DATABASE: ${{ secrets.neon-database }}
+      NEON_ROLE: ${{ secrets.neon-role }}
+      NEON_PASSWORD: ${{ secrets.neon-password }}
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
       git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
       cd /tmp/deploy-src
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
-      git sparse-checkout set deploy/modal
+      git sparse-checkout set deploy/modal Scripts
       git checkout -q "$SHA"
-      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm >/dev/null
+      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm postgresql-client curl >/dev/null
       python3 -m pip install -q --break-system-packages modal
       export PATH="$HOME/.local/bin:$PATH"
       bash deploy/modal/deploy.sh "$TAG"
+      export ONEUPTIME_ORIGIN="https://elviskahoro--oneuptime-web.us-east.modal.run"
+      bash Scripts/modal-hotdata-verify.sh || { echo "post-deploy verify failed"; exit 20; }
