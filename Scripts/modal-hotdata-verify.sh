@@ -103,12 +103,29 @@ PY
 )"
   echo "grpc address: $ADDR"
   python3 - <<PY
-import socket
+import socket, time
 host, port = "$ADDR".rsplit(":", 1)
-s = socket.create_connection((host, int(port)), timeout=20)
-s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-data = s.recv(16)
-assert len(data) >= 9 and data[3] == 4, f"expected HTTP/2 SETTINGS, got {data!r}"
+ok = False
+data = b""
+for _ in range(8):
+    s = socket.create_connection((host, int(port)), timeout=20)
+    try:
+        s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+        s.settimeout(5)
+        buf = b""
+        while len(buf) < 16:
+            chunk = s.recv(64)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        s.close()
+    data = buf
+    if len(data) >= 9 and data[3] == 4:
+        ok = True
+        break
+    time.sleep(2)
+assert ok, f"expected HTTP/2 SETTINGS, got {data!r}"
 print("MODAL GRPC OK")
 PY
 fi
