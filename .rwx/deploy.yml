@@ -124,7 +124,8 @@ tasks:
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
       git sparse-checkout set deploy/modal
       git checkout -q "$SHA"
-      git fetch -q origin main && git checkout -q origin/main -- Scripts/modal-hotdata-verify.sh
+      git fetch -q origin main
+      git checkout -q origin/main -- deploy/modal Scripts/modal-hotdata-verify.sh
       sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm postgresql-client curl >/dev/null
       python3 -m pip install -q --break-system-packages modal
       export PATH="$HOME/.local/bin:$PATH"
