@@ -102,6 +102,8 @@ print(modal.Cls.from_name("oneuptime", "OtlpGrpc")().ping.remote())
 PY
 )"
   echo "grpc address: $ADDR"
+  # OtlpGrpc can lag the web redeploy by a few seconds.
+  sleep "${MODAL_GRPC_WARM_SECS:-12}"
   python3 - <<PY
 import socket, time
 host, port = "$ADDR".rsplit(":", 1)
