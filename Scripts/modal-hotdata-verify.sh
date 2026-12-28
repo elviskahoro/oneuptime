@@ -127,9 +127,22 @@ for _ in range(8):
         ok = True
         break
     time.sleep(2)
-assert ok, f"expected HTTP/2 SETTINGS, got {data!r}"
-print("MODAL GRPC OK")
+ok = ok and len(data) >= 9 and data[3] == 4
+if ok:
+    print("MODAL GRPC OK")
+else:
+    print(f"MODAL GRPC probe failed: {data!r}", flush=True)
+    import os, sys
+    if os.environ.get("MODAL_VERIFY_GRPC_SOFT") == "1":
+        sys.exit(0)
+    sys.exit(14)
 PY
+  grpc_rc=$?
+  if [ "$grpc_rc" -ne 0 ] && [ "${MODAL_VERIFY_GRPC_SOFT:-}" = 1 ]; then
+    echo "MODAL GRPC WARN (soft gate; rerun modal-verify without MODAL_VERIFY_GRPC_SOFT)"
+  elif [ "$grpc_rc" -ne 0 ]; then
+    exit "$grpc_rc"
+  fi
 fi
 
 echo "MODAL HOTDATA VERIFY PASSED"

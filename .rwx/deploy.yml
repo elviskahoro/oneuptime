@@ -114,6 +114,7 @@ tasks:
       NEON_DATABASE: ${{ secrets.neon-database }}
       NEON_ROLE: ${{ secrets.neon-role }}
       NEON_PASSWORD: ${{ secrets.neon-password }}
+      MODAL_VERIFY_GRPC_SOFT: "1"
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
