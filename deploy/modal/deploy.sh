@@ -7,4 +7,26 @@ set -euo pipefail
 tag=${1:?image tag}
 pw=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --pull --expiration-minutes 120 | head -1)
 modal secret create cf-registry REGISTRY_USERNAME=v1 REGISTRY_PASSWORD="$pw" --force >/dev/null
+# Keep Modal's runtime config aligned with RWX e2e/deploy secrets (same Neon +
+# Hotdata project). deploy.yml passes these when present.
+if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
+  : "${ENCRYPTION_SECRET:=hotdata-e2e-encryption-secret}"
+  : "${ONEUPTIME_SECRET:=hotdata-e2e-oneuptime-secret}"
+  modal secret create oneuptime \
+    DATABASE_HOST="$DATABASE_HOST" \
+    DATABASE_PORT="${DATABASE_PORT:-5432}" \
+    DATABASE_USERNAME="$DATABASE_USERNAME" \
+    DATABASE_PASSWORD="$DATABASE_PASSWORD" \
+    DATABASE_NAME="$DATABASE_NAME" \
+    DATABASE_SSL_ENABLED="${DATABASE_SSL_ENABLED:-true}" \
+    DATABASE_SSL_REJECT_UNAUTHORIZED="${DATABASE_SSL_REJECT_UNAUTHORIZED:-false}" \
+    HOTDATA_API_KEY="$HOTDATA_API_KEY" \
+    HOTDATA_WORKSPACE_ID="$HOTDATA_WORKSPACE_ID" \
+    HOTDATA_DATABASE_ID="$HOTDATA_DATABASE_ID" \
+    CLICKHOUSE_BACKEND=hotdata \
+    ENCRYPTION_SECRET="$ENCRYPTION_SECRET" \
+    ONEUPTIME_SECRET="$ONEUPTIME_SECRET" \
+    TELEMETRY_WRITER_URL= \
+    --force >/dev/null
+fi
 ONEUPTIME_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag" modal deploy "$(dirname "$0")/app.py"

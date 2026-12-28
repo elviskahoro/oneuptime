@@ -114,9 +114,13 @@ tasks:
       NEON_DATABASE: ${{ secrets.neon-database }}
       NEON_ROLE: ${{ secrets.neon-role }}
       NEON_PASSWORD: ${{ secrets.neon-password }}
+      ENCRYPTION_SECRET: ${{ secrets.encryption-secret }}
+      ONEUPTIME_SECRET: ${{ secrets.oneuptime-secret }}
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
+      export DATABASE_HOST="$NEON_HOST" DATABASE_PORT="$NEON_PORT" DATABASE_USERNAME="$NEON_ROLE" \
+        DATABASE_PASSWORD="$NEON_PASSWORD" DATABASE_NAME="$NEON_DATABASE"
       git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
       cd /tmp/deploy-src
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"

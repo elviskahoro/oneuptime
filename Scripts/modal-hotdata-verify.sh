@@ -61,15 +61,23 @@ python3 - <<PY
 import json, os, time, urllib.request, urllib.error
 key = os.environ["HOTDATA_API_KEY"]; ws = os.environ["HOTDATA_WORKSPACE_ID"]; db = os.environ["HOTDATA_DATABASE_ID"]
 marker = "$MARKER"
-sql = f"SELECT _id, body FROM public.logitemv3 WHERE projectId = '$PROJECT_ID' AND body LIKE '%{marker}%' ORDER BY timeUnixNano"
-for attempt in range(24):
-    body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
-    req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
-    req.add_header("Authorization", f"Bearer {key}")
-    req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
-    req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=90) as r:
-        rows = json.loads(r.read()).get("rows", [])
+# Try public-qualified name first (Modal instant DB); fall back to bare name (e2e vault DB).
+sqls = [
+  f"SELECT _id, body FROM public.logitemv3 WHERE projectId = '$PROJECT_ID' AND body LIKE '%{marker}%' ORDER BY timeUnixNano",
+  f"SELECT _id, body FROM logitemv3 WHERE projectId = '$PROJECT_ID' AND body LIKE '%{marker}%' ORDER BY timeUnixNano",
+]
+for attempt in range(36):
+    rows = []
+    for sql in sqls:
+        body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
+        req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
+        req.add_header("Authorization", f"Bearer {key}")
+        req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=90) as r:
+            rows = json.loads(r.read()).get("rows", [])
+        if rows:
+            break
     print(f"attempt {attempt}: {len(rows)} rows")
     if rows:
         print("MODAL READBACK OK")
