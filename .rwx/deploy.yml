@@ -92,5 +92,6 @@ tasks:
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
       git sparse-checkout set deploy/modal
       git checkout -q "$SHA"
-      python3 -m pip install -q --break-system-packages modal 2>/dev/null || python3 -m pip install -q modal
+      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip >/dev/null
+      python3 -m pip install -q --break-system-packages modal
       bash deploy/modal/deploy.sh "$TAG"
