@@ -25,6 +25,7 @@ image = (
 )
 
 PORT = 3002
+OTLP_GRPC_PORT = 4317
 
 
 def _runtime_env(extra: dict) -> dict:
@@ -72,6 +73,12 @@ def _runtime_env(extra: dict) -> dict:
 @modal.web_server(PORT, startup_timeout=300)
 def web():
     env = _runtime_env({"PORT": str(PORT), "APP_PORT": str(PORT)})
+    binary = _find_binary()
+    print(f"starting {binary}", flush=True)
+    subprocess.Popen([binary], env=env, cwd=os.path.dirname(binary))
+
+
+def _find_binary() -> str:
     # RWX snapshots the whole task FS, so the staged binary may sit under
     # the stage prefix instead of /opt. Locate it and log what exists.
     candidates = [
@@ -85,11 +92,50 @@ def web():
 
         print(sp.run(["find", "/", "-name", "oneuptime", "-type", "f"], capture_output=True, text=True, timeout=120).stdout[:2000], flush=True)
         raise FileNotFoundError("oneuptime binary not found at any candidate path")
-    print(f"starting {binary}", flush=True)
-    subprocess.Popen([binary], env=env, cwd=os.path.dirname(binary))
+    return binary
 
 
 @app.local_entrypoint()
 def servers() -> None:
     """Print live deployments (the web URL is printed by `modal deploy`)."""
     print("oneuptime web is a @modal.web_server; use `modal app list` for its URL")
+
+
+# OTLP over gRPC (:4317) cannot go through the HTTP web_server proxy above.
+# A second, always-warm instance of the same binary serves it via a Modal
+# TCP tunnel (the modal-redis pattern): clients connect to the host:port
+# published in the `oneuptime-grpc-meta` Dict. min_containers=1 is required
+# — external gRPC clients cannot wake a scaled-to-zero class, and the
+# tunnel only exists while a container is up. Set min_containers=0 to
+# disable the gRPC endpoint entirely. The tunnel is unencrypted; ingestion
+# still authenticates with the x-oneuptime-token metadata.
+@app.cls(
+    image=image,
+    secrets=[secret],
+    cpu=2,
+    memory=4096,
+    timeout=24 * 3600,
+    min_containers=1,
+    scaledown_window=3600,
+)
+class OtlpGrpc:
+    @modal.enter()
+    def start(self):
+        self.forward = modal.forward(OTLP_GRPC_PORT, unencrypted=True)
+        tunnel = self.forward.__enter__()
+        host, port = tunnel.tcp_socket
+        self.address = f"{host}:{port}"
+        modal.Dict.from_name("oneuptime-grpc-meta", create_if_missing=True)["address"] = self.address
+        binary = _find_binary()
+        env = _runtime_env({"PORT": str(PORT), "APP_PORT": str(PORT)})
+        print(f"otlp-grpc: starting {binary} for tunnel {self.address}", flush=True)
+        self.proc = subprocess.Popen([binary], env=env, cwd=os.path.dirname(binary))
+
+    @modal.method()
+    def ping(self) -> str:
+        """Return the live tunnel address (also wakes the warm container)."""
+        return self.address
+
+    @modal.exit()
+    def stop(self):
+        self.proc.terminate()
