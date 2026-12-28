@@ -35,12 +35,12 @@ rwx image build .rwx/image.yml --target image --init sha=$SHA --no-pull
 #   skopeo copy --src-creds "elvis@elvis.ai:$RWX_ACCESS_TOKEN" \
 #     --dest-creds "elviskahoro:$GHCR_TOKEN" \
 #     docker://cloud.rwx.com/isabelmay:<image-tag-from-build> \
-#     docker://ghcr.io/elviskahoro/oneuptime-modal:${SHA:0:12}
+#     docker://registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:${SHA:0:12}
 GHCR_TOKEN=$(gh auth token) bash deploy/modal/deploy.sh ${SHA:0:12}
 ```
 
-The GHCR package must be public (or Modal needs the `ghcr-registry`
-secret, which deploy.sh refreshes). Keep the image task's cleanup step:
+Modal pulls via the `cf-registry` secret, which deploy.sh refreshes
+from wrangler every deploy (credentials are short-lived). Keep the image task's cleanup step:
 RWX snapshots the whole task filesystem, so without deleting the build
 tree the final layer is ~34 GB and registries reject it.
 

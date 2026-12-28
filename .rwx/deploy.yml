@@ -1,4 +1,4 @@
-# Build the OneUptime binary, publish to GHCR, and deploy to Modal.
+# Build the OneUptime binary, publish to Cloudflare registry, deploy to Modal.
 # Runs on push to hotdata-backend/main (and via CLI). The system/image
 # tasks are byte-identical to .rwx/image.yml so RWX cache hits across files.
 #   rwx run .rwx/deploy.yml --init sha=<commit> --wait
@@ -66,22 +66,26 @@ tasks:
     docker: true
     timeout: 60m
     env:
-      GHCR_TOKEN: ${{ vaults.oneuptime-modal.secrets.GHCR_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
+      sudo apt-get update -qq && sudo apt-get install -y -qq npm >/dev/null
+      PW=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --push --expiration-minutes 120 | head -1)
+      echo "$PW" | docker login registry.cloudflare.com -u v1 --password-stdin
       mkdir -p /tmp/ctx/opt/oneuptime
       cp /opt/oneuptime/oneuptime /tmp/ctx/opt/oneuptime/oneuptime
       printf 'FROM ubuntu:26.04\nCOPY opt/oneuptime/oneuptime /opt/oneuptime/oneuptime\n' > /tmp/ctx/Dockerfile
-      echo "$GHCR_TOKEN" | docker login ghcr.io -u elviskahoro --password-stdin
-      docker build -t "ghcr.io/elviskahoro/oneuptime-modal:$TAG" /tmp/ctx
-      docker push "ghcr.io/elviskahoro/oneuptime-modal:$TAG"
+      docker build -t "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$TAG" /tmp/ctx
+      docker push "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$TAG"
 
   - key: deploy
     use: publish
     timeout: 60m
     env:
-      GHCR_TOKEN: ${{ vaults.oneuptime-modal.secrets.GHCR_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
       MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
       SHA: ${{ init.sha }}
@@ -92,6 +96,6 @@ tasks:
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
       git sparse-checkout set deploy/modal
       git checkout -q "$SHA"
-      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip >/dev/null
+      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm >/dev/null
       python3 -m pip install -q --break-system-packages modal
       bash deploy/modal/deploy.sh "$TAG"

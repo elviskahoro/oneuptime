@@ -16,9 +16,9 @@ import modal
 app = modal.App("oneuptime")
 secret = modal.Secret.from_name("oneuptime")
 
-# GHCR pull credentials, refreshed by deploy.sh before each deploy.
+# Cloudflare registry pull credentials, refreshed by deploy.sh (short-lived).
 IMAGE_REF = os.environ.get("ONEUPTIME_IMAGE", "unset")  # only read at deploy time
-registry_secret = modal.Secret.from_name("ghcr-registry")
+registry_secret = modal.Secret.from_name("cf-registry")
 image = (
     modal.Image.from_registry(IMAGE_REF, secret=registry_secret, add_python="3.12")
     .workdir("/opt/oneuptime")
