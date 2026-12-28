@@ -216,6 +216,7 @@ pub(super) async fn resolve_metric_routing_hints(
     MetricRoutingHints {
         holds_distributions,
         is_mutable_metric: names_mutable_metric,
+        skip_mv_rollups: client.is_hotdata_backend(),
         ..MetricRoutingHints::default()
     }
 }

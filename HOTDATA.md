@@ -79,11 +79,13 @@ be left out of the stack (`--profile` / service selection stays yours).
   returns.
 - **Materialized views**: the rollup MVs (`MetricItemAggMV1m*`,
   baselines) are not maintained on Hotdata. Their target tables are
-  bootstrapped empty; reads that route to them return no rollup rows.
-  `AggregateFunction` state columns cannot be sampled, so those tables
-  lack the state columns (inserts drop them with a warning) and
-  `*Merge`-function reads will fail. The exactness router should be
-  taught to stay on the raw tables on this backend — tracked gap.
+  bootstrapped empty. `AggregateFunction` state columns cannot be sampled,
+  so those tables lack the state columns (inserts drop them with a
+  warning) and `*Merge`-function reads will fail. Metric aggregate reads
+  stay on raw `MetricItemV3` rows on this backend: the rollup router
+  skips every MV tier when `CLICKHOUSE_BACKEND=hotdata`
+  (`MetricRoutingHints::skip_mv_rollups`, set from the client backend),
+  so no metric read silently returns empty rollup rows.
 - **Projections, skip indexes, TTLs**: no counterpart; ignored.
 - **`CLICKHOUSE_READ_HOST` read replica**, insert compression/settings,
   `readonly`/`max_execution_time` HTTP params: meaningless here, dropped.

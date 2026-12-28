@@ -313,6 +313,49 @@ fn a_rollup_takes_the_filters_that_the_points_take() -> Result<(), Box<dyn std::
 }
 
 #[test]
+fn skip_mv_rollups_stays_on_raw_metric_item_v3() -> Result<(), Box<dyn std::error::Error>> {
+    // The whole-hour Avg request `a_rollup_takes_the_filters_that_the_points_take`
+    // routes to GlobalMv by default; with MV rollups skipped (Hotdata) the
+    // same request must stay on raw MetricItemV3 and never name an MV table.
+    let (from, to) = ("2026-05-01T10:00:00Z", "2026-05-01T11:00:00Z");
+    let request = AggregateRequest {
+        query: map(json!({
+            "projectId": "p1",
+            "time": { "_type": "InBetween", "startValue": from, "endValue": to },
+        })),
+        start_timestamp: from.parse()?,
+        end_timestamp: to.parse()?,
+        aggregation_type: AggregationType::Avg,
+        aggregate_column_name: "value".to_string(),
+        aggregation_timestamp_column_name: "time".to_string(),
+        aggregation_interval: None,
+        timezone: None,
+        group_by: Vec::new(),
+        group_by_attribute_keys: Vec::new(),
+        include_sample_attributes: false,
+        top_k: None,
+        sort: Vec::new(),
+        limit: 100,
+        skip: 0,
+    };
+    let router = MetricRollupRouter::new("oneuptime");
+    let hints = MetricRoutingHints {
+        skip_mv_rollups: true,
+        ..MetricRoutingHints::default()
+    };
+    let plan = router.route_aggregate(&request, &hints)?;
+    assert!(
+        matches!(plan.target, MetricRouteTarget::Raw { .. }),
+        "{:?}",
+        plan.target
+    );
+    let sql = &plan.compiled.statement.sql;
+    assert!(sql.contains("MetricItemV3"), "{sql}");
+    assert!(!sql.contains("MetricItemAggMV1m"), "{sql}");
+    Ok(())
+}
+
+#[test]
 fn percentile_fanout_uses_metric_item_v3_histogram_columns() {
     let fanout = percentile_sample_fanout_expression(0.95);
     assert!(fanout.contains("explicitBounds"));

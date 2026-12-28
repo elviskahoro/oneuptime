@@ -509,7 +509,13 @@ async fn read_grouped(
         skip: 0,
     };
     let plan = MetricRollupRouter::new(clickhouse.database())
-        .route_aggregate(&request, &MetricRoutingHints::default())
+        .route_aggregate(
+            &request,
+            &MetricRoutingHints {
+                skip_mv_rollups: clickhouse.is_hotdata_backend(),
+                ..MetricRoutingHints::default()
+            },
+        )
         .map_err(|error| error.to_string())?;
     clickhouse
         .query_readonly_statement_json_values(&plan.compiled.statement, &plan.compiled.settings)

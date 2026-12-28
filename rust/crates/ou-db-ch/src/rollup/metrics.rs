@@ -53,6 +53,10 @@ pub struct MetricRoutingHints {
     pub is_mutable_metric: bool,
     /// Registry-resolved `serviceEntityKey` list for `resource.service.name` filters.
     pub service_entity_keys: Vec<String>,
+    /// Whether the backend does not maintain the 1-minute rollup MVs, so MV
+    /// tiers must be skipped and the query stays on raw `MetricItemV3` rows
+    /// (Hotdata: MV target tables are bootstrapped empty, never maintained).
+    pub skip_mv_rollups: bool,
 }
 
 /// Compiled metric aggregate plan including route target and SQL statement.
@@ -249,7 +253,8 @@ impl MetricRollupRouter {
 
         // 2. Try 1-minute MVs when non-percentile, non-distribution, no groupByAttributeKeys,
         //    aggregating `value` by `time`, and no grouped topK.
-        let mv_basic_eligible = !is_percentile
+        let mv_basic_eligible = !hints.skip_mv_rollups
+            && !is_percentile
             && !hints.holds_distributions
             && req.group_by_attribute_keys.is_empty()
             && req.aggregate_column_name == "value"
