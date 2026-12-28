@@ -32,6 +32,6 @@ fi
 app_py="$(dirname "$0")/app.py"
 # Modal skips deploy when app.py is unchanged; secret updates still need a
 # redeploy so containers pick up refreshed env (e.g. TELEMETRY_WRITER_URL).
-stamp="${TAG}-$(date +%s)"
+stamp="${tag}-$(date +%s)"
 sed -i "s/^MODAL_DEPLOY_STAMP = .*/MODAL_DEPLOY_STAMP = \"${stamp}\"/" "$app_py"
 ONEUPTIME_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag" modal deploy "$app_py"
