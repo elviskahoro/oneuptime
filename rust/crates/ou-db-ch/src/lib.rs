@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 pub mod change_events;
 pub mod client;
 pub mod diagnostics;
+pub mod hotdata;
 pub mod insert_refusals;
 pub mod mutable_metric;
 pub mod query;
@@ -48,6 +49,7 @@ pub use client::{
     RowDeletionStatements, RowsLeft, TableCompatibilityReport, WalFlushReport,
     DEFAULT_IDLE_CONNECTION_TTL, DEFAULT_MAX_OPEN_CONNECTIONS,
 };
+pub use hotdata::{hotdata_table_name, HotdataConfig, DEFAULT_HOTDATA_API_URL};
 pub use insert_refusals::{unreadable_value, UnreadableValue};
 pub use mutable_metric::{
     all_mutable_metric_names, insert_mutable_metric_points, is_mutable_metric_name,

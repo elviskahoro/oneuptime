@@ -30,6 +30,18 @@ pub async fn apply_clickhouse_baseline(
     baseline: &ClickHouseBaseline,
     target: &ClusterTarget,
 ) -> Result<ClickHouseSchemaReport, ClickHouseError> {
+    if client.is_hotdata_backend() {
+        // Hotdata has no cluster DDL: each storage table is created from a
+        // sample row and the sample deleted (see `hotdata` module). What
+        // has no Hotdata counterpart (Distributed wrappers, views,
+        // indexes, projections, TTLs, migrations) is left undone and said.
+        let created = client.bootstrap_hotdata_tables(baseline).await?;
+        tracing::info!(
+            tables = created,
+            "Hotdata schema sync: bootstrapped baseline storage tables"
+        );
+        return Ok(ClickHouseSchemaReport::default());
+    }
     let plan = plan_clickhouse_baseline(client, baseline, target).await?;
     if !plan.cluster_found {
         return Err(ClickHouseError::Schema(format!(

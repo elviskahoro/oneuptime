@@ -410,6 +410,17 @@ pub(crate) fn migration_clickhouse_client(
     config.request_timeout = migration_request_timeout(ddl_task_timeout);
     config.tls_ca_pem = settings.tls.as_ref().map(|tls| tls.ca_pem.clone());
     config.tls_client_pem = settings.tls.as_ref().and_then(|tls| tls.client_pem.clone());
+    // `CLICKHOUSE_BACKEND=hotdata`: statements go to Hotdata, as the app's
+    // client does, so the boot wait and migrations ask Hotdata, not the
+    // (possibly absent) ClickHouse the settings still name.
+    if let Some(hotdata) = &settings.hotdata {
+        config.hotdata = Some(ou_db_ch::HotdataConfig {
+            api_url: hotdata.api_url.clone(),
+            api_key: hotdata.api_key.clone(),
+            workspace_id: hotdata.workspace_id.clone(),
+            database_id: hotdata.database_id.clone(),
+        });
+    }
     if let Some(seconds) = ddl_task_timeout {
         config.statement_settings = vec![("distributed_ddl_task_timeout", seconds.to_string())];
     }
@@ -1558,6 +1569,7 @@ mod tests {
             cluster: "oneuptime".into(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         };
         assert_eq!(clickhouse_client(&settings)?.database(), "telemetry");
 
@@ -1714,6 +1726,7 @@ mod tests {
             cluster: "oneuptime".into(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         }
     }
 

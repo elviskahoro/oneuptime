@@ -1,0 +1,94 @@
+# Builds the OneUptime server binary image for Modal (see deploy/modal/app.py).
+# Push-triggered build+publish+deploy lives in .rwx/deploy.yml; this file
+# is the manual image build / e2e entry point.
+#   rwx image build .rwx/image.yml --target image --init sha=<commit> --push-to <ref>
+#   rwx run .rwx/image.yml --target e2e --init sha=<commit> --wait   (end-to-end check, no Modal)
+on:
+  cache-rebuild:
+    target: [image]
+    init:
+      sha: ${{ event.git.sha }}
+  cli:
+    init:
+      sha: ""
+
+tool-cache:
+  vault: oneuptime-modal
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: system
+    run: |
+      export DEBIAN_FRONTEND=noninteractive
+      sudo apt-get update
+      sudo apt-get install -y git curl ca-certificates build-essential pkg-config libssl-dev protobuf-compiler mold sccache
+      curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+
+  - key: image
+    use: system
+    tool-cache: oneuptime-modal-image
+    runner:
+      cpus: 16
+      memory: 64gb
+    timeout: 180m
+    env:
+      CI: "1"
+      SHA: ${{ init.sha }}
+    run: |
+      export PATH="$HOME/.cargo/bin:$PATH"
+      # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
+      # the build only needs rust/. Full/sha fetches take 7-9 min.
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
+      git sparse-checkout set rust .rwx Scripts
+      git checkout -q "$SHA"
+      cd rust
+      export SCCACHE_DIR="$HOME/.cache/sccache" RUSTC_WRAPPER=sccache
+      export RUSTFLAGS="-C link-arg=-fuse-ld=mold"
+      time CARGO_INCREMENTAL=0 cargo build --profile ci -p oneuptime 2>&1 | tail -n 5
+      sccache --show-stats 2>/dev/null | tail -n 20 || true
+      # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
+      # already in the ubuntu base). modal's add_python layers the runtime.
+      mkdir -p /tmp/stage/opt/oneuptime
+      sudo mkdir -p /opt/oneuptime
+      cp target/ci/oneuptime /tmp/stage/opt/oneuptime/oneuptime
+      sudo cp target/ci/oneuptime /opt/oneuptime/oneuptime
+      chmod +x /tmp/stage/opt/oneuptime/oneuptime
+      sudo chmod +x /opt/oneuptime/oneuptime
+      ldd /tmp/stage/opt/oneuptime/oneuptime || true
+      /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
+      # RWX snapshots the whole task filesystem as the final layer: without
+      # this cleanup the image carries /tmp/src + cargo target (~34 GB,
+      # measured) and registries reject the layer. Delete everything but
+      # the staged binary (whiteouts keep the layer small).
+      rm -rf /tmp/src "${CARGO_HOME:-$HOME/.cargo}/registry" "${CARGO_HOME:-$HOME/.cargo}/git"
+      echo "/tmp/stage" > $RWX_IMAGE/workspace
+
+  - key: e2e
+    use: system
+    timeout: 60m
+    runner:
+      cpus: 8
+      memory: 32gb
+    env:
+      HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
+      HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
+      HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
+      NEON_HOST: ${{ secrets.neon-host }}
+      NEON_PORT: ${{ secrets.neon-port }}
+      NEON_DATABASE: ${{ secrets.neon-database }}
+      NEON_ROLE: ${{ secrets.neon-role }}
+      NEON_PASSWORD: ${{ secrets.neon-password }}
+      MODAL_REDIS_HOST: ${{ secrets.modal-redis-host }}
+      MODAL_REDIS_PORT: ${{ secrets.modal-redis-port }}
+    run: |
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "${{ init.sha }}" ] || git fetch -q --filter=blob:none origin "${{ init.sha }}"
+      git sparse-checkout set rust .rwx Scripts
+      git checkout -q "${{ init.sha }}"
+      bash Scripts/hotdata-e2e.sh

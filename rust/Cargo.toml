@@ -105,6 +105,7 @@ panic = "deny"
 
 [workspace.dependencies]
 aes = "0.8"
+arrow = { version = "60", default-features = false }
 async-trait = "0.1"
 aws-lc-rs = "1"
 axum = { version = "0.8", features = ["macros", "ws"] }
@@ -155,6 +156,7 @@ object_store = { version = "0.11", features = ["aws", "gcp", "azure"] }
 openssl = { version = "0.10", features = ["vendored"] }
 oracledb = { version = "26.0.0-beta.7", features = ["chrono"] }
 parking_lot = "0.12"
+parquet = { version = "60", default-features = false, features = ["arrow"] }
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 quick-xml = "0.37"
@@ -316,3 +318,14 @@ strip = "symbols"
 # which also stops every other program on one.
 panic = "unwind"
 opt-level = "s"
+
+# Fast-compile profile for RWX image builds (Modal deploys): parallel
+# codegen across all cores and no LTO link tail. The release profile
+# above stays for packaged builds. Measured release build: 18m02s.
+[profile.ci]
+inherits = "release"
+opt-level = 2
+codegen-units = 16
+lto = false
+debug = 0
+incremental = false

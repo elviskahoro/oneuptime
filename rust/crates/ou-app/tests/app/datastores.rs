@@ -168,6 +168,7 @@ fn clickhouse(tls: Option<ClickHouseTls>) -> ClickHouseSettings {
         cluster: String::new(),
         sharding_key: None,
         tls,
+        hotdata: None,
     }
 }
 
@@ -615,6 +616,7 @@ async fn clickhouse_client_with_env_applies_insert_settings() -> TestResult {
             cluster: String::new(),
             sharding_key: None,
             tls: None,
+            hotdata: None,
         },
         &env,
     )?;

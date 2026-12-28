@@ -20,8 +20,8 @@ mod text_room;
 pub use connection_shares::ConnectionShares;
 pub use datastores::{
     is_postgres_behind_pgbouncer, postgres_pool_size, ClickHouseReadEndpoint, ClickHouseSettings,
-    ClickHouseTls, DatastoreConfig, MigrationLockSettings, PostgresSessionSettings,
-    PostgresSettings, PostgresTls,
+    ClickHouseTls, DatastoreConfig, HotdataSettings, MigrationLockSettings,
+    PostgresSessionSettings, PostgresSettings, PostgresTls,
 };
 pub use limits::{FreePlanLimits, SourceMapLimits};
 pub use once::{each_key_once, each_once};
