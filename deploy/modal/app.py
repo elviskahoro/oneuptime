@@ -26,6 +26,8 @@ image = (
 
 PORT = 3002
 OTLP_GRPC_PORT = 4317
+# Public web hostname (no scheme); used for links, cookies, and frontend env.
+DEFAULT_HOST = "elviskahoro--oneuptime-web.us-east.modal.run"
 
 
 def _runtime_env(extra: dict) -> dict:
@@ -52,6 +54,9 @@ def _runtime_env(extra: dict) -> dict:
     env.setdefault("DATABASE_SSL_REJECT_UNAUTHORIZED", "false")
     env.setdefault("CLICKHOUSE_BACKEND", "hotdata")
     env.setdefault("BIND_HOST", "0.0.0.0")
+    env.setdefault("ONEUPTIME_FILES_ROOT", "/usr/src")
+    host = os.environ.get("ONEUPTIME_HOST") or os.environ.get("HOST") or DEFAULT_HOST
+    env["HOST"] = host.removeprefix("https://").removeprefix("http://").split("/")[0]
     return env
 
 

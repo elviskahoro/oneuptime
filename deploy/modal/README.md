@@ -7,6 +7,11 @@ Hotdata (`CLICKHOUSE_BACKEND=hotdata` — see `HOTDATA.md`), cache/queue on
 Scale-to-zero when idle, like Langfuse's web function; workers pause while
 cold and resume on the next warm container.
 
+The RWX image task builds Community Dashboard static assets
+(`Scripts/modal-build-frontends.sh`, same outputs as `rust/Dockerfile.app`)
+into `/usr/src` on the container. `ONEUPTIME_FILES_ROOT=/usr/src` and
+`HOST` (default the Modal web hostname) are set in `app.py`.
+
 ## Secrets
 
 Create the `oneuptime` Modal secret (values from Infisical `dev` / Neon):

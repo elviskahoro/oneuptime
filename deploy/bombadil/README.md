@@ -3,9 +3,9 @@
 [Bombadil](https://github.com/antithesishq/bombadil) explores the served
 surface of the OneUptime Modal deployment (`/status`, `/status/ready`,
 `/api/admin/health`, `/`) and checks for unhandled promise rejections.
-The Rust binary serves JSON APIs; the dashboard frontend is the separate
-TS app, so there is no HTML UI to fuzz yet — `noHttpErrorCodes` is not
-asserted because intentional 401/404 JSON responses are part of the API.
+On Modal, the RWX image includes built Dashboard assets under `/usr/src`,
+so `/` should return HTML after deploy. `noHttpErrorCodes` is not asserted
+because intentional 401/404 JSON responses are still part of the API surface.
 
 ```bash
 rwx run .rwx/bombadil.yml --target bombadil-ui --init sha=<commit> --wait
