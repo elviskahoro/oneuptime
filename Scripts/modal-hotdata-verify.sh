@@ -89,7 +89,11 @@ PY
 
 if [ -n "${MODAL_TOKEN_ID:-}" ]; then
   echo "== OTLP gRPC tunnel (OtlpGrpc.ping + HTTP/2 SETTINGS)"
-  if ! python3 -m pip --version >/dev/null 2>&1; then
+  if ! python3 -c "import modal" >/dev/null 2>&1; then
+    if ! python3 -m pip --version >/dev/null 2>&1; then
+      SUDO=""; [ "$(id -u)" != 0 ] && SUDO="sudo -n"
+      $SUDO apt-get install -y -qq python3-pip >/dev/null 2>&1 || true
+    fi
     python3 -m pip install -q --break-system-packages modal >/dev/null 2>&1 || true
   fi
   ADDR="$(python3 - <<'PY'
