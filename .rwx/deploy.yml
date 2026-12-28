@@ -114,4 +114,5 @@ tasks:
       git checkout -q "$SHA"
       sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm >/dev/null
       python3 -m pip install -q --break-system-packages modal
+      export PATH="$HOME/.local/bin:$PATH"
       bash deploy/modal/deploy.sh "$TAG"
