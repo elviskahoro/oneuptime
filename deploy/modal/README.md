@@ -65,3 +65,5 @@ modal-redis). Read the live `host:port` from the `oneuptime-grpc-meta`
 Dict (or call `OtlpGrpc.ping`) and point gRPC exporters there; ingestion
 still authenticates via `x-oneuptime-token` metadata. Set
 `min_containers=0` on the class to disable this endpoint (and its cost).
+
+Verified 2026-12-28: RWX pipeline run 01a2bb07e3a97caeb1be9d14b3689acc succeeded (ci build 15m24s cold, CF registry publish, Modal deploy); OTLP gRPC tunnel live via oneuptime-grpc-meta Dict.
