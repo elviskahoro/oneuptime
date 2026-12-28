@@ -48,7 +48,7 @@ tasks:
       export PATH="$HOME/.cargo/bin:$PATH"
       # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
       # the build only needs rust/. Full/sha fetches take 7-9 min.
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
       cd /tmp/src
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
       git sparse-checkout set rust .rwx Scripts
@@ -107,7 +107,7 @@ tasks:
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
-      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
       cd /tmp/deploy-src
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
       git sparse-checkout set deploy/modal
