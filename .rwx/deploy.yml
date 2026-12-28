@@ -114,8 +114,6 @@ tasks:
       NEON_DATABASE: ${{ secrets.neon-database }}
       NEON_ROLE: ${{ secrets.neon-role }}
       NEON_PASSWORD: ${{ secrets.neon-password }}
-      ENCRYPTION_SECRET: ${{ secrets.encryption-secret }}
-      ONEUPTIME_SECRET: ${{ secrets.oneuptime-secret }}
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
