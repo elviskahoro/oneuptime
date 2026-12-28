@@ -45,7 +45,8 @@ tasks:
       CI: "1"
       SHA: ${{ init.sha }}
     run: |
-      export PATH="$HOME/.cargo/bin:$PATH"
+      export PATH="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$HOME/.cargo/bin:$PATH"
+      export RUSTUP_AUTO_SELF_UPDATE=disable
       # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
       # the build only needs rust/. Full/sha fetches take 7-9 min.
       git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/src
@@ -54,25 +55,24 @@ tasks:
       git sparse-checkout set rust .rwx Scripts
       git checkout -q "$SHA"
       cd rust
-      export SCCACHE_DIR="$HOME/.cache/sccache" RUSTC_WRAPPER=sccache
       export RUSTFLAGS="-C link-arg=-fuse-ld=mold"
-      time CARGO_INCREMENTAL=0 cargo build --profile ci -p oneuptime 2>&1 | tail -n 5
-      sccache --show-stats 2>/dev/null | tail -n 20 || true
+      export CARGO_TARGET_DIR="$HOME/.cache/cargo-target"
+      time cargo build --profile ci -p oneuptime 2>&1 | tail -n 5
       # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
       # already in the ubuntu base). modal's add_python layers the runtime.
       mkdir -p /tmp/stage/opt/oneuptime
       sudo mkdir -p /opt/oneuptime
-      cp target/ci/oneuptime /tmp/stage/opt/oneuptime/oneuptime
-      sudo cp target/ci/oneuptime /opt/oneuptime/oneuptime
+      cp "$CARGO_TARGET_DIR/ci/oneuptime" /tmp/stage/opt/oneuptime/oneuptime
+      sudo cp "$CARGO_TARGET_DIR/ci/oneuptime" /opt/oneuptime/oneuptime
       chmod +x /tmp/stage/opt/oneuptime/oneuptime
       sudo chmod +x /opt/oneuptime/oneuptime
       ldd /tmp/stage/opt/oneuptime/oneuptime || true
       /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
-      # RWX snapshots the whole task filesystem as the final layer: without
-      # this cleanup the image carries /tmp/src + cargo target (~34 GB,
-      # measured) and registries reject the layer. Delete everything but
-      # the staged binary (whiteouts keep the layer small).
-      rm -rf /tmp/src "${CARGO_HOME:-$HOME/.cargo}/registry" "${CARGO_HOME:-$HOME/.cargo}/git"
+      # Delete the source checkout only: $HOME/.cache/cargo-target and the
+      # cargo registry persist in the tool cache for incremental rebuilds
+      # (the published image is docker-built from /opt only, so task-FS
+      # size does not reach the registry).
+      rm -rf /tmp/src
       echo "/tmp/stage" > $RWX_IMAGE/workspace
 
   - key: publish
