@@ -127,3 +127,12 @@ Verified 2026-12-26: run
 boots (migrations on Neon, Hotdata schema sync), accepts the ingest
 (HTTP 200), and reads both logs back from Hotdata with their per-row
 attribute keys intact (`READBACK OK`).
+
+Live Modal (`deploy/modal/`, `Scripts/modal-hotdata-verify.sh`): verified
+2026-12-28 — deploy
+<https://cloud.rwx.com/isabelmay/runs/01a2bbd17fdf7fca9514ec13670e6791>
+OTLP ingest on `https://elviskahoro--oneuptime-web.us-east.modal.run` +
+Hotdata readback; strict gRPC check
+<https://cloud.rwx.com/isabelmay/runs/01a2bbd2e62c74d69ceb21d74c0a2270>.
+Requires `TELEMETRY_WRITER_URL` unset on the Modal secret so WAL drains
+in-process.

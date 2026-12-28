@@ -47,10 +47,24 @@ tree the final layer is ~34 GB and registries reject it.
 ## Verify
 
 ```sh
-curl -fsS https://<app>.modal.run/status/ready
-# then POST OTLP to /otlp/v1/logs as in Scripts/hotdata-e2e.sh and
-# read the rows back from Hotdata / the API.
+curl -fsS https://elviskahoro--oneuptime-web.us-east.modal.run/status/ready
+
+# RWX (same Neon/Hotdata vault secrets as hotdata-e2e):
+rwx run .rwx/image.yml --target modal-verify \
+  --init sha=$(git rev-parse HEAD) \
+  --init origin=https://elviskahoro--oneuptime-web.us-east.modal.run \
+  --wait
 ```
+
+`Scripts/modal-hotdata-verify.sh` warms `/status/ready`, POSTs OTLP logs to
+the public Modal URL, readbacks from Hotdata (`public.logitemv3`), and checks
+the `OtlpGrpc` tunnel via `oneuptime-grpc-meta`. Deploy runs it post-publish
+with `MODAL_VERIFY_GRPC_SOFT=1` because OtlpGrpc can lag a fresh redeploy.
+
+Each `deploy/modal/deploy.sh` run refreshes the `oneuptime` Modal secret from
+RWX (`Neon` + `hotdata-*` secrets) and clears `TELEMETRY_WRITER_URL` so the
+unified binary flushes OTLP to Hotdata locally. `MODAL_DEPLOY_STAMP` in
+`app.py` forces Modal to redeploy after secret updates.
 
 ## Known gaps (inherited from HOTDATA.md)
 
