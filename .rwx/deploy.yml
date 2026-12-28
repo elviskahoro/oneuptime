@@ -1,0 +1,94 @@
+# Build the OneUptime binary, publish to GHCR, and deploy to Modal.
+# Runs on push to hotdata-backend/main (and via CLI). The system/image
+# tasks are byte-identical to .rwx/image.yml so RWX cache hits across files.
+#   rwx run .rwx/deploy.yml --init sha=<commit> --wait
+on:
+  github:
+    push:
+      if: ${{ event.git.branch == 'hotdata-backend' || event.git.branch == 'main' }}
+      init:
+        sha: ${{ event.git.sha }}
+  cli:
+    init:
+      sha: ""
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: system
+    run: |
+      export DEBIAN_FRONTEND=noninteractive
+      sudo apt-get update
+      sudo apt-get install -y git curl ca-certificates build-essential pkg-config libssl-dev protobuf-compiler
+      curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+
+  - key: image
+    use: system
+    runner:
+      cpus: 16
+      memory: 64gb
+    timeout: 180m
+    env:
+      CI: "1"
+      SHA: ${{ init.sha }}
+    run: |
+      export PATH="$HOME/.cargo/bin:$PATH"
+      # Blobless + sparse: the repo pack is 26 GB of history (locale churn);
+      # the build only needs rust/. Full/sha fetches take 7-9 min.
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/src
+      cd /tmp/src
+      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
+      git sparse-checkout set rust .rwx Scripts
+      git checkout -q "$SHA"
+      cd rust
+      CARGO_INCREMENTAL=0 cargo build --release -p oneuptime 2>&1 | tail -n 5
+      # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
+      # already in the ubuntu base). modal's add_python layers the runtime.
+      mkdir -p /tmp/stage/opt/oneuptime /opt/oneuptime
+      cp target/release/oneuptime /tmp/stage/opt/oneuptime/oneuptime
+      cp target/release/oneuptime /opt/oneuptime/oneuptime
+      chmod +x /tmp/stage/opt/oneuptime/oneuptime
+      ldd /tmp/stage/opt/oneuptime/oneuptime || true
+      /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
+      # RWX snapshots the whole task filesystem as the final layer: without
+      # this cleanup the image carries /tmp/src + cargo target (~34 GB,
+      # measured) and registries reject the layer. Delete everything but
+      # the staged binary (whiteouts keep the layer small).
+      rm -rf /tmp/src "${CARGO_HOME:-$HOME/.cargo}/registry" "${CARGO_HOME:-$HOME/.cargo}/git"
+      echo "/tmp/stage" > $RWX_IMAGE/workspace
+
+  - key: publish
+    use: image
+    docker: true
+    timeout: 60m
+    env:
+      GHCR_TOKEN: ${{ vaults.oneuptime-modal.secrets.GHCR_TOKEN }}
+      SHA: ${{ init.sha }}
+    run: |
+      TAG=$(printf '%s' "$SHA" | cut -c1-12)
+      mkdir -p /tmp/ctx/opt/oneuptime
+      cp /opt/oneuptime/oneuptime /tmp/ctx/opt/oneuptime/oneuptime
+      printf 'FROM ubuntu:26.04\nCOPY opt/oneuptime/oneuptime /opt/oneuptime/oneuptime\n' > /tmp/ctx/Dockerfile
+      echo "$GHCR_TOKEN" | docker login ghcr.io -u elviskahoro --password-stdin
+      docker build -t "ghcr.io/elviskahoro/oneuptime-modal:$TAG" /tmp/ctx
+      docker push "ghcr.io/elviskahoro/oneuptime-modal:$TAG"
+
+  - key: deploy
+    use: publish
+    timeout: 60m
+    env:
+      GHCR_TOKEN: ${{ vaults.oneuptime-modal.secrets.GHCR_TOKEN }}
+      MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+      SHA: ${{ init.sha }}
+    run: |
+      TAG=$(printf '%s' "$SHA" | cut -c1-12)
+      git clone -q --filter=blob:none --no-checkout --depth 1 --branch hotdata-backend https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
+      cd /tmp/deploy-src
+      [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
+      git sparse-checkout set deploy/modal
+      git checkout -q "$SHA"
+      python3 -m pip install -q --break-system-packages modal 2>/dev/null || python3 -m pip install -q modal
+      bash deploy/modal/deploy.sh "$TAG"
