@@ -3,14 +3,21 @@
 # tasks are byte-identical to .rwx/image.yml so RWX cache hits across files.
 #   rwx run .rwx/deploy.yml --init sha=<commit> --wait
 on:
+  cache-rebuild:
+    target: [image]
+    init:
+      sha: ${{ event.git.sha }}
+      deploy: false
   github:
     push:
       if: ${{ event.git.branch == 'hotdata-backend' || event.git.branch == 'main' }}
       init:
         sha: ${{ event.git.sha }}
+        deploy: true
   cli:
     init:
       sha: ""
+      deploy: true
 
 tool-cache:
   vault: oneuptime-modal
@@ -70,6 +77,7 @@ tasks:
 
   - key: publish
     use: image
+    if: ${{ init.deploy }}
     docker: true
     timeout: 60m
     env:
@@ -89,6 +97,7 @@ tasks:
 
   - key: deploy
     use: publish
+    if: ${{ init.deploy }}
     timeout: 60m
     env:
       CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
