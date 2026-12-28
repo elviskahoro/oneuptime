@@ -122,8 +122,9 @@ tasks:
       git clone -q --filter=blob:none --no-checkout --depth 1 --branch main https://github.com/elviskahoro/oneuptime.git /tmp/deploy-src
       cd /tmp/deploy-src
       [ "$(git rev-parse HEAD)" = "$SHA" ] || git fetch -q --filter=blob:none origin "$SHA"
-      git sparse-checkout set deploy/modal Scripts
+      git sparse-checkout set deploy/modal
       git checkout -q "$SHA"
+      git fetch -q origin main && git checkout -q origin/main -- Scripts/modal-hotdata-verify.sh
       sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm postgresql-client curl >/dev/null
       python3 -m pip install -q --break-system-packages modal
       export PATH="$HOME/.local/bin:$PATH"

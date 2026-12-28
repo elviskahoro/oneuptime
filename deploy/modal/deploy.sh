@@ -29,4 +29,8 @@ if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
     TELEMETRY_WRITER_URL= \
     --force >/dev/null
 fi
-ONEUPTIME_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag" modal deploy "$(dirname "$0")/app.py"
+app_py="$(dirname "$0")/app.py"
+# Modal skips deploy when app.py is unchanged; secret updates still need a
+# redeploy so containers pick up refreshed env (e.g. TELEMETRY_WRITER_URL).
+printf '\n# redeploy-stamp: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$app_py"
+ONEUPTIME_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag" modal deploy "$app_py"
