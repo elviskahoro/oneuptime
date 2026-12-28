@@ -40,8 +40,9 @@ tasks:
       CARGO_INCREMENTAL=0 cargo build --release -p oneuptime 2>&1 | tail -n 5
       # Stage a minimal rootfs: the binary alone (glibc + ca-certificates are
       # already in the ubuntu base). modal's add_python layers the runtime.
-      mkdir -p /tmp/stage/opt/oneuptime
+      mkdir -p /tmp/stage/opt/oneuptime /opt/oneuptime
       cp target/release/oneuptime /tmp/stage/opt/oneuptime/oneuptime
+      cp target/release/oneuptime /opt/oneuptime/oneuptime
       chmod +x /tmp/stage/opt/oneuptime/oneuptime
       ldd /tmp/stage/opt/oneuptime/oneuptime || true
       /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true

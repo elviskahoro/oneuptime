@@ -72,7 +72,21 @@ def _runtime_env(extra: dict) -> dict:
 @modal.web_server(PORT, startup_timeout=300)
 def web():
     env = _runtime_env({"PORT": str(PORT), "APP_PORT": str(PORT)})
-    subprocess.Popen(["/opt/oneuptime/oneuptime"], env=env, cwd="/opt/oneuptime")
+    # RWX snapshots the whole task FS, so the staged binary may sit under
+    # the stage prefix instead of /opt. Locate it and log what exists.
+    candidates = [
+        "/opt/oneuptime/oneuptime",
+        "/tmp/stage/opt/oneuptime/oneuptime",
+        "/workspace/opt/oneuptime/oneuptime",
+    ]
+    binary = next((c for c in candidates if os.path.exists(c)), None)
+    if binary is None:
+        import subprocess as sp
+
+        print(sp.run(["find", "/", "-name", "oneuptime", "-type", "f"], capture_output=True, text=True, timeout=120).stdout[:2000], flush=True)
+        raise FileNotFoundError("oneuptime binary not found at any candidate path")
+    print(f"starting {binary}", flush=True)
+    subprocess.Popen([binary], env=env, cwd=os.path.dirname(binary))
 
 
 @app.local_entrypoint()
