@@ -356,7 +356,12 @@ pub(super) async fn handle_count(
         exact,
     };
 
-    let compiled = compile_count(table, state.client.database(), &count_req)?;
+    let compiled = compile_count(
+        table,
+        state.client.database(),
+        state.client.is_hotdata_backend(),
+        &count_req,
+    )?;
 
     let rows = match state
         .client
@@ -380,16 +385,19 @@ pub(super) async fn handle_count(
 pub(crate) fn compile_count(
     table: &ChTableDescriptor,
     database: &str,
+    skip_projections: bool,
     request: &CountRequest,
 ) -> Result<CompiledQuery, ClickHouseError> {
     Ok(match table.table_name {
         "SpanItemV3" => {
             SpanProjectionRouter::new(database)
+                .with_skip_projections(skip_projections)
                 .route_count(request)?
                 .compiled
         }
         "LogItemV3" => {
             LogProjectionRouter::new(database)
+                .with_skip_projections(skip_projections)
                 .route_count(request)?
                 .compiled
         }

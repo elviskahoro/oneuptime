@@ -296,9 +296,11 @@ pub(super) fn compile_table_aggregate(
             .route_aggregate(req, metric_hints)?
             .compiled),
         "SpanItemV3" => Ok(SpanProjectionRouter::new(database)
+            .with_skip_projections(metric_hints.skip_mv_rollups)
             .route_aggregate(req)?
             .compiled),
         "LogItemV3" => Ok(LogProjectionRouter::new(database)
+            .with_skip_projections(metric_hints.skip_mv_rollups)
             .route_aggregate(req)?
             .compiled),
         _ => Ok(StatementGenerator::new(table, database).to_aggregate_statement(req)?),

@@ -86,7 +86,11 @@ be left out of the stack (`--profile` / service selection stays yours).
   skips every MV tier when `CLICKHOUSE_BACKEND=hotdata`
   (`MetricRoutingHints::skip_mv_rollups`, set from the client backend),
   so no metric read silently returns empty rollup rows.
-- **Projections, skip indexes, TTLs**: no counterpart; ignored.
+- **Projections, skip indexes, TTLs**: no counterpart; ignored at the
+  transport. Span/log count and aggregate reads stay on the raw tables:
+  both projection routers skip their projection tiers when
+  `CLICKHOUSE_BACKEND=hotdata` (`with_skip_projections`, plumbed from
+  `client.is_hotdata_backend()`), so no read depends on a projection.
 - **`CLICKHOUSE_READ_HOST` read replica**, insert compression/settings,
   `readonly`/`max_execution_time` HTTP params: meaningless here, dropped.
 

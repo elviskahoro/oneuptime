@@ -160,6 +160,7 @@ pub async fn count_rows_as(
     let compiled = compile_count(
         table,
         client.database(),
+        client.is_hotdata_backend(),
         &CountRequest {
             query,
             group_by: Vec::new(),

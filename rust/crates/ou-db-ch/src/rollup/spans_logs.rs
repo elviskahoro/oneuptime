@@ -34,6 +34,7 @@ pub struct SpanQueryPlan {
 #[derive(Debug, Clone)]
 pub struct SpanProjectionRouter {
     database: String,
+    skip_projections: bool,
 }
 
 impl SpanProjectionRouter {
@@ -41,7 +42,15 @@ impl SpanProjectionRouter {
     pub fn new(database: impl Into<String>) -> Self {
         Self {
             database: database.into(),
+            skip_projections: false,
         }
+    }
+
+    /// Skips every projection tier, staying on raw `SpanItemV3` rows (the
+    /// backend has no projections; Hotdata).
+    pub fn with_skip_projections(mut self, skip: bool) -> Self {
+        self.skip_projections = skip;
+        self
     }
 
     /// Routes a `SpanItemV3` count query onto `proj_hist_by_minute_v2` when non-exact
@@ -50,7 +59,7 @@ impl SpanProjectionRouter {
         let span_table = schema_table("SpanItemV3")?;
         let gen = StatementGenerator::new(span_table, &self.database);
 
-        if req.exact || !req.group_by.is_empty() {
+        if self.skip_projections || req.exact || !req.group_by.is_empty() {
             return Ok(SpanQueryPlan {
                 target: SpanProjectionTarget::Raw,
                 compiled: gen.to_count_statement(req)?,
@@ -165,6 +174,13 @@ impl SpanProjectionRouter {
         let span_table = schema_table("SpanItemV3")?;
         let gen = StatementGenerator::new(span_table, &self.database);
         gen.validate_aggregate_request(req)?;
+
+        if self.skip_projections {
+            return Ok(SpanQueryPlan {
+                target: SpanProjectionTarget::Raw,
+                compiled: gen.to_aggregate_statement(req)?,
+            });
+        }
 
         let agg_expr = match req.aggregation_type {
             AggregationType::Count => "count()",
@@ -313,6 +329,7 @@ pub struct LogQueryPlan {
 #[derive(Debug, Clone)]
 pub struct LogProjectionRouter {
     database: String,
+    skip_projections: bool,
 }
 
 impl LogProjectionRouter {
@@ -320,7 +337,15 @@ impl LogProjectionRouter {
     pub fn new(database: impl Into<String>) -> Self {
         Self {
             database: database.into(),
+            skip_projections: false,
         }
+    }
+
+    /// Skips the projection tier, staying on raw `LogItemV3` rows (the
+    /// backend has no projections; Hotdata).
+    pub fn with_skip_projections(mut self, skip: bool) -> Self {
+        self.skip_projections = skip;
+        self
     }
 
     /// Routes eligible non-exact `LogItemV3` counts onto `proj_severity_histogram_v2`.
@@ -328,7 +353,7 @@ impl LogProjectionRouter {
         let log_table = schema_table("LogItemV3")?;
         let gen = StatementGenerator::new(log_table, &self.database);
 
-        if req.exact || !req.group_by.is_empty() {
+        if self.skip_projections || req.exact || !req.group_by.is_empty() {
             return Ok(LogQueryPlan {
                 target: LogProjectionTarget::Raw,
                 compiled: gen.to_count_statement(req)?,
@@ -432,6 +457,13 @@ impl LogProjectionRouter {
         let log_table = schema_table("LogItemV3")?;
         let gen = StatementGenerator::new(log_table, &self.database);
         gen.validate_aggregate_request(req)?;
+
+        if self.skip_projections {
+            return Ok(LogQueryPlan {
+                target: LogProjectionTarget::Raw,
+                compiled: gen.to_aggregate_statement(req)?,
+            });
+        }
 
         const ELIGIBLE: &[&str] = &["projectId", "time", "primaryEntityId", "severityText"];
         if req.aggregation_type != AggregationType::Count

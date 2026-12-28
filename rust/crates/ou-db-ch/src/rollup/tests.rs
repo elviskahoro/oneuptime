@@ -703,3 +703,59 @@ fn aggregate_and_rollup_entry_points_reject_sqli_and_unbounded_top_k() -> Result
 
     Ok(())
 }
+
+#[test]
+fn skip_projections_stays_on_raw_span_and_log_tables() -> Result<(), Box<dyn std::error::Error>> {
+    // Eligible non-exact counts route to projections by default; with
+    // projections skipped (Hotdata) the same counts stay Raw.
+    let span_req = CountRequest {
+        query: map(json!({
+            "projectId": "p1",
+            "startTime": { "_type": "InBetween", "startValue": "2026-05-01T10:00:00Z", "endValue": "2026-05-01T11:00:00Z" },
+        })),
+        group_by: vec![],
+        exact: false,
+    };
+    let span_default = SpanProjectionRouter::new("oneuptime").route_count(&span_req)?;
+    assert!(
+        matches!(span_default.target, SpanProjectionTarget::ProjHistByMinuteV2 { .. }),
+        "{:?}",
+        span_default.target
+    );
+    let span_skipped = SpanProjectionRouter::new("oneuptime")
+        .with_skip_projections(true)
+        .route_count(&span_req)?;
+    assert_eq!(span_skipped.target, SpanProjectionTarget::Raw);
+    assert!(span_skipped
+        .compiled
+        .statement
+        .params
+        .values()
+        .any(|v| v == "SpanItemV3"));
+
+    let log_req = CountRequest {
+        query: map(json!({
+            "projectId": "p1",
+            "time": { "_type": "InBetween", "startValue": "2026-05-01T10:00:00Z", "endValue": "2026-05-01T11:00:00Z" },
+        })),
+        group_by: vec![],
+        exact: false,
+    };
+    let log_default = LogProjectionRouter::new("oneuptime").route_count(&log_req)?;
+    assert!(
+        matches!(log_default.target, LogProjectionTarget::ProjSeverityHistogramV2 { .. }),
+        "{:?}",
+        log_default.target
+    );
+    let log_skipped = LogProjectionRouter::new("oneuptime")
+        .with_skip_projections(true)
+        .route_count(&log_req)?;
+    assert_eq!(log_skipped.target, LogProjectionTarget::Raw);
+    assert!(log_skipped
+        .compiled
+        .statement
+        .params
+        .values()
+        .any(|v| v == "LogItemV3"));
+    Ok(())
+}

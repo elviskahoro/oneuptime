@@ -2,8 +2,8 @@
 # Full-stack Hotdata e2e for RWX: build the server, boot it with
 # CLICKHOUSE_BACKEND=hotdata against Neon Postgres and modal-redis
 # (python/modal-redis in bristol-ventures), seed a project + ingestion
-# key, POST real OTLP logs through the production ingest path, and read
-# them back from Hotdata. HOTDATA_*/NEON_*/MODAL_REDIS_* come from the
+# key, POST real OTLP logs/metrics/traces through the production ingest
+# path, and read them back from Hotdata. HOTDATA_*/NEON_*/MODAL_REDIS_* come from the
 # RWX vault (see .rwx/hotdata-e2e.yml). Prints READBACK OK on success.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -121,6 +121,49 @@ flats = [json.dumps(r) for r in rows]
 assert any("eu-west-1" in f and "42" in f for f in flats), flats
 assert any("prod" in f and "us-east-1" in f for f in flats), flats
 print("READBACK OK")
+PY
+
+echo "== POST /otlp/v1/metrics + /otlp/v1/traces (production ingest path)"
+RESP="$(curl -sS -w '\n%{http_code}' -X POST http://127.0.0.1:3002/otlp/v1/metrics \
+  -H "x-oneuptime-token: $SECRET" -H 'Content-Type: application/json' \
+  -d '{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"hd-e2e"}}]},"scopeMetrics":[{"scope":{},"metrics":[{"name":"hd.e2e.gauge","gauge":{"dataPoints":[{"timeUnixNano":"1704067200000000000","asInt":"7","attributes":[{"key":"region","value":{"stringValue":"eu-west-1"}}]}]}}]}]}]}')"
+echo "metrics ingest response: $RESP"
+CODE="$(printf '%s' "$RESP" | tail -n 1)"
+case "$CODE" in 200|201|202|204) ;; *) echo "METRICS INGEST FAILED http=$CODE"; exit 14;; esac
+
+RESP="$(curl -sS -w '\n%{http_code}' -X POST http://127.0.0.1:3002/otlp/v1/traces \
+  -H "x-oneuptime-token: $SECRET" -H 'Content-Type: application/json' \
+  -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"hd-e2e"}}]},"scopeSpans":[{"scope":{},"spans":[{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"bbbbbbbbbbbbbbbb","name":"hd-e2e-span","kind":1,"startTimeUnixNano":"1704067200000000000","endTimeUnixNano":"1704067201000000000","attributes":[{"key":"region","value":{"stringValue":"eu-west-1"}}]}]}]}]}')"
+echo "traces ingest response: $RESP"
+CODE="$(printf '%s' "$RESP" | tail -n 1)"
+case "$CODE" in 200|201|202|204) ;; *) echo "TRACES INGEST FAILED http=$CODE"; exit 15;; esac
+
+echo "== read back metrics + traces from Hotdata (poll)"
+python3 - <<PY
+import json, os, time, urllib.request, urllib.error
+key = os.environ["HOTDATA_API_KEY"]; ws = os.environ["HOTDATA_WORKSPACE_ID"]; db = os.environ["HOTDATA_DATABASE_ID"]
+def query(sql):
+    body = json.dumps({"sql": sql, "dialect": "clickhouse", "params": {}}).encode()
+    req = urllib.request.Request("https://api.hotdata.dev/v1/query", data=body, method="POST")
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("X-Workspace-Id", ws); req.add_header("X-Database-Id", db)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read()).get("rows", [])
+    except urllib.error.HTTPError as e:
+        print("HTTP", e.code, e.read()[:600]); raise SystemExit(10)
+def poll(sql, needle, label):
+    for attempt in range(18):
+        rows = query(sql)
+        print(f"{label} attempt {attempt}: {len(rows)} rows")
+        if any(needle in json.dumps(r) for r in rows):
+            print(f"{label} READBACK OK:", json.dumps(rows)[:400]); return
+        time.sleep(5)
+    raise SystemExit(f"{label} READBACK FAILED for {sql}")
+poll("SELECT * FROM metricitemv3 WHERE projectId = '$PROJECT_ID'", "hd.e2e.gauge", "metrics")
+poll("SELECT * FROM spanitemv3 WHERE projectId = '$PROJECT_ID'", "hd-e2e-span", "traces")
+print("METRICS+TRACES READBACK OK")
 PY
 echo "HOTDATA E2E PASSED"
 grep -iE "error|refus" /tmp/oneuptime.log | tail -n 20 || true
