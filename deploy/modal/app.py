@@ -139,3 +139,7 @@ class OtlpGrpc:
     @modal.exit()
     def stop(self):
         self.proc.terminate()
+
+
+# Bumped by deploy/modal/deploy.sh so Modal redeploys after secret refreshes.
+MODAL_DEPLOY_STAMP = "initial"
