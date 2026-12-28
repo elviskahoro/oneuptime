@@ -15,6 +15,14 @@ tasks:
       repository: https://github.com/elviskahoro/oneuptime.git
       ref: ${{ init.commit-sha }}
 
-  - key: sandbox
+  - key: deps
     use: code
+    run: |
+      export DEBIAN_FRONTEND=noninteractive
+      sudo apt-get update -qq
+      sudo apt-get install -y git curl ca-certificates build-essential pkg-config libssl-dev protobuf-compiler mold sccache
+      curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+
+  - key: sandbox
+    use: deps
     run: rwx-sandbox
