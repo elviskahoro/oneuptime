@@ -8,13 +8,21 @@ if ! command -v neon >/dev/null; then
 fi
 
 export NEON_PROFILE="${NEON_PROFILE:-agent}"
+neon_projects() {
+  if [[ -n "${NEON_API_KEY:-}" ]]; then
+    neon projects list --api-key "$NEON_API_KEY" "$@"
+  else
+    neon projects list --profile "${NEON_PROFILE}" "$@"
+  fi
+}
+
 if [[ -z "${NEON_API_KEY:-}" ]] && ! neon profile list 2>/dev/null | grep -q "${NEON_PROFILE}"; then
   echo "Set NEON_API_KEY or run: neon login --profile ${NEON_PROFILE}" >&2
   exit 1
 fi
 
 echo "== neon projects =="
-neon projects list --profile "${NEON_PROFILE}" 2>/dev/null || neon projects list
+neon_projects
 
 host="${DATABASE_HOST:-${NEON_HOST:-}}"
 if [[ -n "$host" ]]; then
