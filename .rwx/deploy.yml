@@ -1,7 +1,7 @@
-# Build the OneUptime binary, publish to Cloudflare registry, deploy to Modal.
-# Runs on push to hotdata-backend/main (and via CLI). The system/image
-# tasks are byte-identical to .rwx/image.yml so RWX cache hits across files.
-#   rwx run .rwx/deploy.yml --init sha=<commit> --wait
+# Full Modal image: Rust binary + frontend staging (packages/). Slow; use for UI changes.
+# Day-to-day Rust-only work on main uses .rwx/deploy-rust.yml (push + CLI).
+#   rwx run .rwx/deploy.yml --wait
+# The system/image tasks match .rwx/image.yml so RWX cache hits across files.
 on:
   cache-rebuild:
     target: [image]
@@ -10,7 +10,7 @@ on:
       deploy: false
   github:
     push:
-      if: ${{ event.git.branch == 'hotdata-backend' || event.git.branch == 'main' }}
+      if: ${{ event.git.branch == 'hotdata-backend' }}
       init:
         sha: ${{ event.git.sha }}
         deploy: true
@@ -45,36 +45,8 @@ tasks:
       CI: "1"
       SHA: ${{ init.sha }}
     run: |
-      export PATH="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$HOME/.cargo/bin:$PATH"
-      export RUSTUP_AUTO_SELF_UPDATE=disable
-      # One commit + sparse paths only (Scripts/rwx-clone-at-sha.sh).
-      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
-        | SHA="$SHA" bash -s -- /tmp/src rust .rwx Scripts packages
-      cd /tmp/src
-      cd rust
-      export SCCACHE_DIR="$HOME/.cache/sccache" RUSTC_WRAPPER=sccache
-      export RUSTFLAGS="-C link-arg=-fuse-ld=mold"
-      export CARGO_TARGET_DIR="$HOME/.cache/cargo-target"
-      time cargo build --profile ci -p oneuptime 2>&1 | tail -n 5
-      sccache --show-stats 2>/dev/null | grep -E 'Cache hits|Cache misses|requests' | head -5 || true
-      mkdir -p /tmp/stage/opt/oneuptime
-      sudo mkdir -p /opt/oneuptime
-      cp "$CARGO_TARGET_DIR/ci/oneuptime" /tmp/stage/opt/oneuptime/oneuptime
-      sudo cp "$CARGO_TARGET_DIR/ci/oneuptime" /opt/oneuptime/oneuptime
-      chmod +x /tmp/stage/opt/oneuptime/oneuptime
-      sudo chmod +x /opt/oneuptime/oneuptime
-      ldd /tmp/stage/opt/oneuptime/oneuptime || true
-      /tmp/stage/opt/oneuptime/oneuptime --help | head -n 5 || true
-      cd /tmp/src
-      export DEBIAN_FRONTEND=noninteractive
-      curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
-      sudo apt-get install -y -qq nodejs python3 make g++ >/dev/null
-      sudo node Scripts/Docker/UpdateNpmCli.js
-      export GIT_SHA="$SHA" STAGE_ROOT=/tmp/stage
-      time bash Scripts/modal-build-frontends.sh
-      # Drop sources; keep staged /usr/src + tool-cache node_modules for rebuilds.
-      rm -rf /tmp/src
-      echo "/tmp/stage" > $RWX_IMAGE/workspace
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-modal-image-stage.sh" \
+        | SHA="$SHA" bash
 
   - key: publish
     use: image

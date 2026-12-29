@@ -32,6 +32,23 @@ tunnel address (the app wakes modal-redis first). `APP_PORT`/`PORT` is
 
 ## Deploy
 
+**Rust-only changes** (typical): skip the frontend rebuild; reuse staged `usr/src` from
+the `oneuptime-modal-image` tool-cache (~few minutes on RWX).
+
+```sh
+export RWX_ACCESS_TOKEN="$RWX_ACCESS_TOKEN_ELVISKAHORO"   # if needed
+rwx run .rwx/deploy-rust.yml --wait
+```
+
+`main` pushes trigger `.rwx/deploy-rust.yml` automatically. Run the **full** pipeline when
+`packages/` or frontends change:
+
+```sh
+rwx run .rwx/deploy.yml --wait
+```
+
+Full image build (manual / `hotdata-backend` pushes):
+
 ```sh
 SHA=$(git rev-parse HEAD)
 rwx image build .rwx/image.yml --target image --init sha=$SHA --no-pull
