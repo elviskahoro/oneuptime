@@ -60,17 +60,15 @@ def _runtime_env(extra: dict) -> dict:
     return env
 
 
-# Keep one container warm: cold start runs migrations + Hotdata schema sync and
-# the startup gate returns 503 on /dashboard for ~1–2 minutes. scaledown_window
-# only helps after the first successful boot. OTLP gRPC uses a separate class.
+# Scale to zero when idle; scaledown_window keeps the web container up for 30 minutes
+# after the last request (post-boot). Cold start still ~1–2 min when scaled from zero.
 @app.function(
     image=image,
     secrets=[secret],
     cpu=4,
     memory=8192,
     timeout=3600,
-    min_containers=1,
-    scaledown_window=610,
+    scaledown_window=1800,
 )
 @modal.concurrent(max_inputs=100)
 @modal.web_server(PORT, startup_timeout=300)
