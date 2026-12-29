@@ -1,0 +1,64 @@
+# Postgres from Modal: slim sandbox + same Cloudflare image as web.
+#   rwx run .rwx/modal-neon-probe.yml --wait
+on:
+  cli:
+    init:
+      sha: ${{ event.git.sha }}
+
+tool-cache:
+  vault: oneuptime-modal
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: probe
+    timeout: 15m
+    env:
+      MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
+      SHA: ${{ init.sha }}
+    run: |
+      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip curl npm >/dev/null
+      python3 -m pip install -q --break-system-packages modal
+      export PATH="$HOME/.local/bin:$PATH"
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="$SHA" bash -s -- /tmp/modal-probe deploy/modal
+      PATCHED_APP="$(find /var/mint-workspace -path '*/deploy/modal/app.py' 2>/dev/null | head -1)"
+      if [ -n "$PATCHED_APP" ]; then
+        cp -a "$(dirname "$PATCHED_APP")/." /tmp/modal-probe/deploy/modal/
+      fi
+      pw=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --pull --expiration-minutes 120 | head -1)
+      TAG=$(tr -d '[:space:]' < /tmp/modal-probe/deploy/modal/PUBLISHED_IMAGE_TAG | cut -c1-12)
+      modal secret create cf-registry REGISTRY_USERNAME=v1 REGISTRY_PASSWORD="$pw" --force >/dev/null
+      export ONEUPTIME_IMAGE="registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/oneuptime-modal:${TAG}"
+      echo "== slim Modal sandbox (default image)"
+      cat > /tmp/slim_probe.py <<'PY'
+      import os, socket, ssl, time, modal
+      app = modal.App("oneuptime-neon-slim-probe")
+      s = modal.Secret.from_name("oneuptime")
+      @app.function(secrets=[s], timeout=120)
+      def main():
+          host = (os.environ.get("DATABASE_HOST") or "").strip()
+          port = int(os.environ.get("DATABASE_PORT") or "5432")
+          tms = os.environ.get("DATABASE_CONNECTION_TIMEOUT_MS", "?")
+          t0 = time.monotonic()
+          try:
+              raw = socket.create_connection((host, port), timeout=30)
+              ctx = ssl.create_default_context()
+              ss = ctx.wrap_socket(raw, server_hostname=host)
+              ss.close()
+              return f"slim ok timeout_ms={tms} {time.monotonic()-t0:.2f}s"
+          except Exception as e:
+              return f"slim fail timeout_ms={tms} {e}"
+      @app.local_entrypoint()
+      def cli():
+          print(main.remote())
+      PY
+      modal run /tmp/slim_probe.py 2>&1 | tee /tmp/slim.out
+      echo "== registry image (same as web)"
+      modal run /tmp/modal-probe/deploy/modal/app.py::probe_neon_tcp 2>&1 | tee /tmp/img-probe.out
+      rg "slim |ok |fail " /tmp/slim.out /tmp/img-probe.out || true

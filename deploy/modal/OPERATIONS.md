@@ -68,7 +68,7 @@ Web calls `modal-redis` `ping` before starting the binary so `VALKEY_*` is live.
 
 | Symptom | Likely cause | Fix |
 |---------|----------------|-----|
-| Page Did Not Load | Loaded UI before APIs ready | Wait for `wait-ready.sh` / reload |
+| Page Did Not Load | Loaded UI before APIs ready (503 on `/api/*`) | Wait for `/status/ready` → `{"status":"ok"}` then hard-reload; if stuck on `PostgreSQL … no answer in time`, redeploy with `DATABASE_CONNECTION_TIMEOUT_MS=30000` (in `deploy.sh`) or wake Neon (suspend) |
 | 503 `database migrations` | Old image still inline-migrating | Deploy latest `app.py` + secret flags |
 | 404 on `/api/identity/*` | Routes not mounted yet | Wait; check `/status/ready` |
 | `manifest unknown` on deploy | Wrong `PUBLISHED_IMAGE_TAG` (need 12 chars) | Match last `deploy-rust` publish SHA prefix |

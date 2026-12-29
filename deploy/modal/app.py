@@ -50,6 +50,28 @@ _CLICKHOUSE_STRIP = (
 _HOTDATA_REQUIRED = ("HOTDATA_API_KEY", "HOTDATA_WORKSPACE_ID", "HOTDATA_DATABASE_ID")
 
 
+def _wake_neon(env: dict) -> None:
+    """TCP+TLS to Neon so suspend compute wakes before the Rust pool connect (5s default)."""
+    host = (env.get("DATABASE_HOST") or "").strip()
+    if not host:
+        return
+    try:
+        port = int(env.get("DATABASE_PORT") or "5432")
+    except ValueError:
+        port = 5432
+    import socket
+    import ssl
+
+    try:
+        raw = socket.create_connection((host, port), timeout=30)
+        ctx = ssl.create_default_context()
+        secure = ctx.wrap_socket(raw, server_hostname=host)
+        secure.close()
+        print(f"neon wake ok {host}:{port}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"neon wake failed ({e})", flush=True)
+
+
 def _wake_valkey() -> str | None:
     """Wake modal-redis and return host:port for VALKEY_*."""
     address = None
@@ -90,6 +112,8 @@ def _runtime_env(extra: dict) -> dict:
     env.setdefault("DATABASE_SSL_REJECT_UNAUTHORIZED", "false")
     env.setdefault("BIND_HOST", "0.0.0.0")
     env.setdefault("ONEUPTIME_FILES_ROOT", "/usr/src")
+    # Neon suspend + Modal cold start often exceeds the Rust default 5s connect timeout.
+    env.setdefault("DATABASE_CONNECTION_TIMEOUT_MS", "30000")
     env["APP_ROLE"] = "all"
     host = os.environ.get("ONEUPTIME_HOST") or os.environ.get("HOST") or DEFAULT_HOST
     env["HOST"] = host.removeprefix("https://").removeprefix("http://").split("/")[0]
@@ -98,7 +122,35 @@ def _runtime_env(extra: dict) -> dict:
     env["RUN_DATABASE_MIGRATIONS_ON_BOOT"] = "false"
     env.setdefault("DATABASE_MIGRATION_WAIT_TIMEOUT_MS", "90000")
     _apply_hotdata_only(env)
+    _wake_neon(env)
     return env
+
+
+@app.function(image=image, secrets=[secret, registry_secret], timeout=300)
+def probe_neon_tcp() -> str:
+    """Agent/CI: test Postgres reachability from the same image as web."""
+    import socket
+    import ssl
+    import time
+
+    env = _runtime_env({})
+    host = env.get("DATABASE_HOST", "")
+    port = int(env.get("DATABASE_PORT") or "5432")
+    t0 = time.monotonic()
+    try:
+        raw = socket.create_connection((host, port), timeout=30)
+        ctx = ssl.create_default_context()
+        secure = ctx.wrap_socket(raw, server_hostname=host)
+        secure.close()
+        return f"ok {host}:{port} tls in {time.monotonic() - t0:.2f}s"
+    except Exception as e:  # noqa: BLE001
+        return f"fail {host}:{port} after {time.monotonic() - t0:.2f}s: {e}"
+
+
+@app.local_entrypoint()
+def probe_neon():
+    """modal run deploy/modal/app.py (needs ONEUPTIME_IMAGE + cf-registry secret)."""
+    print(probe_neon_tcp.remote(), flush=True)
 
 
 @app.function(image=image, secrets=[secret], timeout=120)
