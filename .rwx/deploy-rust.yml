@@ -16,7 +16,7 @@ on:
         verify: false
   cli:
     init:
-      sha: ""
+      sha: ${{ event.git.sha }}
       deploy: true
       verify: false
 

@@ -16,7 +16,7 @@ on:
         deploy: true
   cli:
     init:
-      sha: ""
+      sha: ${{ event.git.sha }}
       deploy: true
 
 tool-cache:
