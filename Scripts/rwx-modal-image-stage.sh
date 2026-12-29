@@ -8,12 +8,16 @@ STAGE_ROOT="${STAGE_ROOT:-/tmp/stage}"
 SKIP_FRONTENDS="${RWX_SKIP_FRONTENDS:-0}"
 
 clone_paths=(rust .rwx Scripts)
+want_skip=false
 if [[ "$SKIP_FRONTENDS" == 1 || "$SKIP_FRONTENDS" == true || "$SKIP_FRONTENDS" == yes ]]; then
-  if [[ ! -d "$STAGE_ROOT/usr/src/app" ]]; then
-    echo "rwx-modal-image-stage: no staged frontends under $STAGE_ROOT/usr/src (run full .rwx/deploy.yml once, or tool-cache miss)" >&2
-    exit 1
-  fi
+  want_skip=true
+fi
+if $want_skip && [[ -d "$STAGE_ROOT/usr/src/app" ]]; then
   echo "rwx-modal-image-stage: skipping frontends (reusing $STAGE_ROOT/usr/src from tool-cache)"
+elif $want_skip; then
+  echo "rwx-modal-image-stage: tool-cache miss on usr/src; building frontends once (later runs skip this)" >&2
+  want_skip=false
+  clone_paths+=(packages)
 else
   clone_paths+=(packages)
 fi
