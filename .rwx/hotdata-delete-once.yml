@@ -1,0 +1,101 @@
+# One-off: delete Hotdata DB using Infisical admin key + vault ids (do not commit token).
+on:
+  cli: {}
+
+tool-cache:
+  vault: oneuptime-modal
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: delete
+    timeout: 15m
+    env:
+      HOTDATA_DATABASE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_DATABASE_ID }}
+      HOTDATA_WORKSPACE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_WORKSPACE_ID }}
+      INFISICAL_TOKEN: ${{ init.infisical-token }}
+      INFISICAL_PROJECT_ID: ${{ init.infisical-project-id }}
+    run: |
+      set -euo pipefail
+      sudo apt-get update -qq && sudo apt-get install -y -qq curl python3 >/dev/null
+      test -n "${INFISICAL_TOKEN:-}" || { echo "missing init infisical-token" >&2; exit 1; }
+      test -n "${HOTDATA_DATABASE_ID:-}" && test -n "${HOTDATA_WORKSPACE_ID:-}" || { echo "missing hotdata ids in vault" >&2; exit 1; }
+      python3 <<'PY'
+      import json, os, urllib.request, urllib.error
+
+      token = os.environ["INFISICAL_TOKEN"]
+      pid = os.environ.get("INFISICAL_PROJECT_ID") or "7b77cfdf-80b0-4cc1-9705-f51a11ce5a53"
+      url = (
+          f"https://app.infisical.com/api/v4/secrets?environment=dev"
+          f"&projectId={pid}&secretPath=%2F&recursive=true"
+      )
+      req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+      with urllib.request.urlopen(req) as resp:
+          data = json.load(resp)
+      candidates = []
+      want = {
+          ("/ai", "HOTDATA_ADMIN_API_KEY"),
+          ("/ai", "HOTDATA_API_KEY"),
+          ("/elviskahoro", "HOTDATA_API_KEY"),
+      }
+      for s in data.get("secrets", []):
+          pair = (s.get("secretPath"), s.get("secretKey"))
+          if pair in want and s.get("secretValue"):
+              candidates.append(pair + (s["secretValue"],))
+      if not candidates:
+          raise SystemExit("no Hotdata API keys found in Infisical dev")
+
+      db = os.environ["HOTDATA_DATABASE_ID"]
+      ws = os.environ["HOTDATA_WORKSPACE_ID"]
+      del_url = f"https://api.hotdata.dev/v1/databases/{db}"
+
+      last_code, last_body = None, ""
+      winning_key = None
+      for path, name, api_key in candidates:
+          req = urllib.request.Request(
+              del_url,
+              method="DELETE",
+              headers={
+                  "Authorization": f"Bearer {api_key}",
+                  "X-Workspace-Id": ws,
+              },
+          )
+          try:
+              with urllib.request.urlopen(req) as resp:
+                  print(f"Hotdata DELETE ok with {path} {name} http={resp.status}")
+                  last_code = resp.status
+                  winning_key = api_key
+                  break
+          except urllib.error.HTTPError as e:
+              last_code = e.code
+              last_body = e.read().decode("utf-8", errors="replace")[:500]
+              print(f"Hotdata DELETE failed with {path} {name} http={e.code}")
+              if e.code == 404:
+                  print("database already deleted")
+                  winning_key = api_key
+                  last_code = 404
+                  break
+      else:
+          print("last error body:", last_body)
+          raise SystemExit(1)
+
+      if last_code not in (200, 204, 404):
+          print("unexpected outcome code", last_code)
+          raise SystemExit(1)
+
+      get_req = urllib.request.Request(
+          del_url,
+          headers={"Authorization": f"Bearer {winning_key}", "X-Workspace-Id": ws},
+      )
+      try:
+          urllib.request.urlopen(get_req)
+          raise SystemExit("database still exists after delete")
+      except urllib.error.HTTPError as e:
+          if e.code == 404:
+              print("verified: database gone (404)")
+          else:
+              print("post-delete GET http=", e.code)
+              raise SystemExit(1) from e
+      PY
