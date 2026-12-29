@@ -61,7 +61,7 @@ tasks:
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
-      sudo apt-get update -qq && sudo apt-get install -y -qq npm >/dev/null
+      command -v npx >/dev/null || { echo "publish: npx missing; rerun image or install Node.js" >&2; exit 1; }
       PW=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --push --expiration-minutes 120 | head -1)
       echo "$PW" | docker login registry.cloudflare.com -u v1 --password-stdin
       mkdir -p /tmp/ctx/opt/oneuptime /tmp/ctx/usr/src
