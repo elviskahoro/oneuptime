@@ -17,8 +17,22 @@ credentials here so GitHub and CLI runs see the same secrets (the old `default` 
 
 | Secret | Purpose |
 |--------|---------|
-| `NEON_API_KEY` | `neon` CLI in RWX / sandbox (`rwx run .rwx/neon-check.yml`) |
+| `NEON_API_KEY` | `neon` CLI in RWX / sandbox (`rwx run .rwx/neon-check.yml`). Start with an org-wide key if needed; replace with a **project-scoped** key once stable. |
 | `NEON_HOST` | Endpoint hostname (e.g. `ep-….neon.tech`) for TCP checks |
+
+## Full set (optional `modal-secret-sync` + deploy refresh)
+
+| Secret |
+|--------|
+| `NEON_PORT` (usually `5432`) |
+| `NEON_DATABASE` |
+| `NEON_ROLE` |
+| `NEON_PASSWORD` |
+| `HOTDATA_API_KEY` |
+| `HOTDATA_WORKSPACE_ID` |
+| `HOTDATA_DATABASE_ID` |
+
+Values are usually copied from Infisical `dev` (`ONEUPTIME_NEON_*` → `NEON_*`) and from the live Modal `oneuptime` secret for Hotdata. After you scope a new Neon API key to project **`oneuptime-modal`** (rename from `oneuptime-hotdata-e2e`), update only `NEON_API_KEY` in this vault.
 
 Create an API key in the [Neon console](https://console.neon.tech/app/settings/api-keys), then:
 
@@ -38,26 +52,14 @@ export NEON_PROFILE=agent
 bash Scripts/rwx-neon-check.sh
 ```
 
-## Optional (refresh Modal `oneuptime` secret on deploy)
-
-Add these to the same vault, then run `rwx run .rwx/modal-secret-sync.yml --wait`
-before or after deploy when Neon/Hotdata credentials change:
-
-| Secret |
-|--------|
-| `NEON_PORT` (usually `5432`) |
-| `NEON_DATABASE` |
-| `NEON_ROLE` |
-| `NEON_PASSWORD` |
-| `HOTDATA_API_KEY` |
-| `HOTDATA_WORKSPACE_ID` |
-| `HOTDATA_DATABASE_ID` |
-
-Connection fields from Neon:
+When all secrets above are set:
 
 ```sh
-neon connection-string --project-id <id> --database-name oneuptime_modal
+rwx run .rwx/modal-secret-sync.yml --wait   # refresh Modal secret `oneuptime`
+rwx run .rwx/neon-check.yml --wait          # neon + Modal smoke
 ```
+
+`modal-secret-sync` keeps existing `ENCRYPTION_SECRET` / `ONEUPTIME_SECRET` unless you add them to the vault; defaults are e2e placeholders — do not sync to production until real values are stored.
 
 ## Browser login (laptop vs cloud sandbox)
 

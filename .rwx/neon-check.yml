@@ -23,6 +23,7 @@ tasks:
       curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
       sudo apt-get install -y -qq nodejs curl python3 >/dev/null
       sudo npm install -g neon@latest
+      mkdir -p "$HOME/.config/neon"
       echo "$NEON_API_KEY" | neon profile create agent --api-key -
       export NEON_PROFILE=agent DATABASE_HOST="${NEON_HOST:-}"
       bash Scripts/rwx-neon-check.sh
