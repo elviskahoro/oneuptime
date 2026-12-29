@@ -1,5 +1,16 @@
 # Modal operations: make it work, keep it fast
 
+## Datastores (fixed)
+
+| Role | Backend |
+|------|---------|
+| OLTP | **Neon** Postgres (`DATABASE_*`) |
+| Analytics | **Hotdata only** (`HOTDATA_*`, `CLICKHOUSE_BACKEND=hotdata`) |
+| Cache / queues | **modal-redis** (`VALKEY_*` at runtime) |
+
+No native ClickHouse container or `CLICKHOUSE_HOST` on Modal. `deploy/modal/hotdata-only.env.sh` and
+`app.py` enforce this on every deploy and container start.
+
 ## What makes cold start slow
 
 1. **Scale from zero** — new container + Neon + modal-redis wake + Rust boot.

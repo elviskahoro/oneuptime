@@ -5,6 +5,9 @@
 #   $1 = image tag (commit sha, 12 chars)
 set -euo pipefail
 tag=${1:?image tag}
+modal_dir="$(dirname "$0")"
+# shellcheck source=hotdata-only.env.sh
+source "$modal_dir/hotdata-only.env.sh"
 pw=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --pull --expiration-minutes 120 | head -1)
 modal secret create cf-registry REGISTRY_USERNAME=v1 REGISTRY_PASSWORD="$pw" --force >/dev/null
 # Keep Modal's runtime config aligned with RWX e2e/deploy secrets (same Neon +
@@ -38,8 +41,7 @@ if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
     APP_ROLE=all \
     --force >/dev/null
 fi
-app_py="$(dirname "$0")/app.py"
-modal_dir="$(dirname "$0")"
+app_py="$modal_dir/app.py"
 image_ref="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag"
 export ONEUPTIME_IMAGE="$image_ref"
 export MODAL_WEB_MIN_CONTAINERS="${MODAL_WEB_MIN_CONTAINERS:-0}"

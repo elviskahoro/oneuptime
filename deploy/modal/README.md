@@ -1,8 +1,9 @@
 # OneUptime on Modal
 
 The unified Rust `oneuptime` binary (app/API/OTLP ingest/workers in one
-process) on Modal `@modal.web_server`, Postgres on Neon, analytics on
-Hotdata (`CLICKHOUSE_BACKEND=hotdata` — see `HOTDATA.md`), cache/queue on
+process) on Modal `@modal.web_server`, Postgres on **Neon**, analytics on
+**Hotdata only** (never native ClickHouse — see `HOTDATA.md` and
+`hotdata-only.env.sh`), cache/queue on
 [modal-redis](https://github.com/elviskahoro/bristol-ventures/tree/main/python/modal-redis).
 Scale-to-zero when idle, like Langfuse's web function; workers pause while
 cold and resume on the next warm container.

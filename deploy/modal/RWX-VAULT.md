@@ -1,6 +1,8 @@
 # RWX `oneuptime-modal` vault
 
-Modal deploy tasks use this vault (unlock it before deploy). Store **all** Modal/Neon/Hotdata
+Modal deploy tasks use this vault (unlock it before deploy). Analytics are **Hotdata only** — do
+not put `CLICKHOUSE_HOST` / `CLICKHOUSE_*` connection settings in the vault (they are stripped at
+runtime). Store **all** Modal/Neon/Hotdata
 credentials here so GitHub and CLI runs see the same secrets (the old `default` vault
 `neon-host` keys are not used).
 

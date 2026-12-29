@@ -32,6 +32,23 @@ DEFAULT_HOST = "elviskahoro--oneuptime-web.us-east.modal.run"
 # 0 = scale to zero (after scaledown_window). 1 = always-on web (fastest UX).
 _WEB_MIN_CONTAINERS = int(os.environ.get("MODAL_WEB_MIN_CONTAINERS", "0") or "0")
 
+# Modal never runs native ClickHouse; analytics go through Hotdata only.
+_CLICKHOUSE_STRIP = (
+    "CLICKHOUSE_HOST",
+    "CLICKHOUSE_PORT",
+    "CLICKHOUSE_USER",
+    "CLICKHOUSE_PASSWORD",
+    "CLICKHOUSE_DATABASE",
+    "CLICKHOUSE_CLUSTER_NAME",
+    "CLICKHOUSE_URL",
+    "CLICKHOUSE_READ_HOST",
+    "CLICKHOUSE_READ_PORT",
+    "CLICKHOUSE_READ_USER",
+    "CLICKHOUSE_READ_USERNAME",
+    "CLICKHOUSE_READ_PASSWORD",
+)
+_HOTDATA_REQUIRED = ("HOTDATA_API_KEY", "HOTDATA_WORKSPACE_ID", "HOTDATA_DATABASE_ID")
+
 
 def _wake_valkey() -> str | None:
     """Wake modal-redis and return host:port for VALKEY_*."""
@@ -48,6 +65,20 @@ def _wake_valkey() -> str | None:
     return address
 
 
+def _apply_hotdata_only(env: dict) -> None:
+    backend = (env.get("CLICKHOUSE_BACKEND") or "").strip().lower()
+    if backend and backend != "hotdata":
+        raise RuntimeError(f"Modal requires CLICKHOUSE_BACKEND=hotdata, not {env.get('CLICKHOUSE_BACKEND')!r}")
+    for key in _CLICKHOUSE_STRIP:
+        env.pop(key, None)
+    env["CLICKHOUSE_BACKEND"] = "hotdata"
+    env["CLICKHOUSE_CONNECT_NON_FATAL"] = "true"
+    env["TELEMETRY_WRITER_URL"] = ""
+    missing = [k for k in _HOTDATA_REQUIRED if not (env.get(k) or "").strip()]
+    if missing:
+        raise RuntimeError(f"Modal requires Hotdata secrets: missing {', '.join(missing)}")
+
+
 def _runtime_env(extra: dict) -> dict:
     env = {**os.environ, **extra}
     address = _wake_valkey()
@@ -57,17 +88,22 @@ def _runtime_env(extra: dict) -> dict:
         env["VALKEY_PORT"] = port or "6379"
     env.setdefault("DATABASE_SSL_ENABLED", "true")
     env.setdefault("DATABASE_SSL_REJECT_UNAUTHORIZED", "false")
-    env.setdefault("CLICKHOUSE_BACKEND", "hotdata")
-    # Hotdata: do not block boot waiting for a local ClickHouse URL.
-    env.setdefault("CLICKHOUSE_CONNECT_NON_FATAL", "true")
     env.setdefault("BIND_HOST", "0.0.0.0")
     env.setdefault("ONEUPTIME_FILES_ROOT", "/usr/src")
-    env.setdefault("APP_ROLE", "all")
+    env["APP_ROLE"] = "all"
     host = os.environ.get("ONEUPTIME_HOST") or os.environ.get("HOST") or DEFAULT_HOST
     env["HOST"] = host.removeprefix("https://").removeprefix("http://").split("/")[0]
     env["RUN_DATABASE_MIGRATIONS_ON_BOOT"] = "false"
     env.setdefault("DATABASE_MIGRATION_WAIT_TIMEOUT_MS", "90000")
+    _apply_hotdata_only(env)
     return env
+
+
+@app.function(image=image, secrets=[secret], timeout=120)
+def _wake_valkey_cli():
+    """Deploy-time helper: cold-start modal-redis before migrate."""
+    addr = _wake_valkey()
+    print(f"valkey address: {addr}", flush=True)
 
 
 @app.function(
@@ -77,13 +113,6 @@ def _runtime_env(extra: dict) -> dict:
     memory=8192,
     timeout=60 * 45,
 )
-@app.function(image=image, secrets=[secret], timeout=120)
-def _wake_valkey_cli():
-    """Deploy-time helper: cold-start modal-redis before migrate."""
-    addr = _wake_valkey()
-    print(f"valkey address: {addr}", flush=True)
-
-
 def run_db_migrate():
     """One-shot `oneuptime migrate` before each deploy (like a Helm migrate Job)."""
     env = _runtime_env({})
