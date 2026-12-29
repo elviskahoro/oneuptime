@@ -63,6 +63,10 @@ tasks:
       PW=$(cd /tmp && npx -y wrangler@latest containers registries credentials registry.cloudflare.com --push --expiration-minutes 120 | head -1)
       echo "$PW" | docker login registry.cloudflare.com -u v1 --password-stdin
       mkdir -p /tmp/ctx/opt/oneuptime /tmp/ctx/usr/src
+      test -d /tmp/stage/usr/src/app || {
+        echo "publish: missing /tmp/stage/usr/src/app (frontends not staged)" >&2
+        exit 1
+      }
       cp /opt/oneuptime/oneuptime /tmp/ctx/opt/oneuptime/oneuptime
       cp -a /tmp/stage/usr/src/. /tmp/ctx/usr/src/
       printf '%s\n' \
