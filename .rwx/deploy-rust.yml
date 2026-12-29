@@ -11,7 +11,8 @@
 on:
   github:
     push:
-      if: ${{ event.git.branch == 'main' || event.git.branch == 'hotdata-backend' }}
+      # Skip slow rust pipeline for Modal-only commits; use modal-deploy dispatch instead.
+      if: ${{ (event.git.branch == 'main' || event.git.branch == 'hotdata-backend') && !contains(event.github.push.head_commit.message, '[modal-only]') }}
       init:
         sha: ${{ event.git.sha }}
         deploy: true

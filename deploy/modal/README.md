@@ -33,6 +33,15 @@ modal secret create oneuptime \
 tunnel address (the app wakes modal-redis first). `APP_PORT`/`PORT` is
 3002 and `BIND_HOST=0.0.0.0` are set by `app.py`.
 
+See [OPERATIONS.md](./OPERATIONS.md) for speed tiers, test order, and troubleshooting.
+
+**Migrations (Helm-style):** `deploy.sh` runs `modal run …::run_db_migrate`
+(`oneuptime migrate`) before `modal deploy`. Web and OTLP containers set
+`RUN_DATABASE_MIGRATIONS_ON_BOOT=false` and only wait for the schema +
+verify `ENCRYPTION_SECRET`, so cold starts avoid the full migrate pipeline.
+Set `SKIP_DB_MIGRATE=1` only for app.py-only deploys when the image tag
+(and DB schema) are unchanged.
+
 ## Deploy
 
 **Rust-only changes** (typical): skip the frontend rebuild; reuse staged `usr/src` from

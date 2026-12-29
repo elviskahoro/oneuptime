@@ -6,6 +6,7 @@
 #
 # Default image tag: deploy/modal/PUBLISHED_IMAGE_TAG (first 12 chars = CF registry tag).
 # Update that file when .rwx/deploy-rust.yml publish pushes a new image.
+# deploy.sh runs oneuptime migrate (Modal run_db_migrate) before modal deploy; SKIP_DB_MIGRATE=1 to skip.
 #
 # Manual only (no main push): RWX Cloud → Dispatch → oneuptime-modal-deploy, or CLI above.
 on:

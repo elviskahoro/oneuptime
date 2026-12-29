@@ -33,11 +33,35 @@ if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
     ENCRYPTION_SECRET="$ENCRYPTION_SECRET" \
     ONEUPTIME_SECRET="$ONEUPTIME_SECRET" \
     TELEMETRY_WRITER_URL= \
+    RUN_DATABASE_MIGRATIONS_ON_BOOT=false \
+    CLICKHOUSE_CONNECT_NON_FATAL=true \
+    APP_ROLE=all \
     --force >/dev/null
 fi
 app_py="$(dirname "$0")/app.py"
+modal_dir="$(dirname "$0")"
+image_ref="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag"
+export ONEUPTIME_IMAGE="$image_ref"
+export MODAL_WEB_MIN_CONTAINERS="${MODAL_WEB_MIN_CONTAINERS:-0}"
+origin="${ONEUPTIME_ORIGIN:-https://elviskahoro--oneuptime-web.us-east.modal.run}"
+export ONEUPTIME_ORIGIN="$origin"
+
+# Wake Valkey before migrate so startup locks succeed on first cold redis.
+if [[ "${SKIP_VALKEY_WAKE:-}" != 1 ]]; then
+  echo "wake modal-redis before migrate/deploy"
+  modal run "$app_py"::_wake_valkey_cli 2>/dev/null || true
+fi
+
+# Helm-style: migrate job first (idempotent), then roll web/OtlpGrpc.
+if [[ "${SKIP_DB_MIGRATE:-}" != 1 && "${SKIP_DB_MIGRATE:-}" != true ]]; then
+  modal run "$app_py"::run_db_migrate
+fi
 # Modal skips deploy when app.py is unchanged; secret updates still need a
 # redeploy so containers pick up refreshed env (e.g. TELEMETRY_WRITER_URL).
 stamp="${tag}-$(date +%s)"
 sed -i "s/^MODAL_DEPLOY_STAMP = .*/MODAL_DEPLOY_STAMP = \"${stamp}\"/" "$app_py"
-ONEUPTIME_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$tag" modal deploy "$app_py"
+ONEUPTIME_IMAGE="$image_ref" MODAL_WEB_MIN_CONTAINERS="$MODAL_WEB_MIN_CONTAINERS" modal deploy "$app_py"
+
+if [[ "${SKIP_WAIT_READY:-}" != 1 && "${SKIP_WAIT_READY:-}" != true ]]; then
+  bash "$modal_dir/wait-ready.sh" "$origin"
+fi

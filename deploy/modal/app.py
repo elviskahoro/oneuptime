@@ -29,13 +29,12 @@ OTLP_GRPC_PORT = 4317
 # Public web hostname (no scheme); used for links, cookies, and frontend env.
 DEFAULT_HOST = "elviskahoro--oneuptime-web.us-east.modal.run"
 
+# 0 = scale to zero (after scaledown_window). 1 = always-on web (fastest UX).
+_WEB_MIN_CONTAINERS = int(os.environ.get("MODAL_WEB_MIN_CONTAINERS", "0") or "0")
 
-def _runtime_env(extra: dict) -> dict:
-    env = {**os.environ, **extra}
-    # modal-redis publishes its tunnel address (it changes on every restart)
-    # in a Dict, but a scaled-to-zero server leaves a stale address there.
-    # Wake the deployed Redis class instead so ping cold-starts it and
-    # re-publishes a live address; fall back to the Dict on any failure.
+
+def _wake_valkey() -> str | None:
+    """Wake modal-redis and return host:port for VALKEY_*."""
     address = None
     try:
         address = modal.Cls.from_name("modal-redis", "Redis")().ping.remote()
@@ -46,6 +45,12 @@ def _runtime_env(extra: dict) -> dict:
             address = modal.Dict.from_name("modal-redis-meta").get("address")
         except Exception:  # noqa: BLE001
             address = None
+    return address
+
+
+def _runtime_env(extra: dict) -> dict:
+    env = {**os.environ, **extra}
+    address = _wake_valkey()
     if address:
         host, _, port = address.rpartition(":")
         env["VALKEY_HOST"] = host
@@ -53,23 +58,62 @@ def _runtime_env(extra: dict) -> dict:
     env.setdefault("DATABASE_SSL_ENABLED", "true")
     env.setdefault("DATABASE_SSL_REJECT_UNAUTHORIZED", "false")
     env.setdefault("CLICKHOUSE_BACKEND", "hotdata")
+    # Hotdata: do not block boot waiting for a local ClickHouse URL.
+    env.setdefault("CLICKHOUSE_CONNECT_NON_FATAL", "true")
     env.setdefault("BIND_HOST", "0.0.0.0")
     env.setdefault("ONEUPTIME_FILES_ROOT", "/usr/src")
+    env.setdefault("APP_ROLE", "all")
     host = os.environ.get("ONEUPTIME_HOST") or os.environ.get("HOST") or DEFAULT_HOST
     env["HOST"] = host.removeprefix("https://").removeprefix("http://").split("/")[0]
+    env["RUN_DATABASE_MIGRATIONS_ON_BOOT"] = "false"
+    env.setdefault("DATABASE_MIGRATION_WAIT_TIMEOUT_MS", "90000")
     return env
 
 
-# Scale to zero when idle; scaledown_window keeps the web container up for 30 minutes
-# after the last request (post-boot). Cold start still ~1–2 min when scaled from zero.
 @app.function(
     image=image,
     secrets=[secret],
-    cpu=4,
+    cpu=2,
     memory=8192,
-    timeout=3600,
-    scaledown_window=1800,
+    timeout=60 * 45,
 )
+@app.function(image=image, secrets=[secret], timeout=120)
+def _wake_valkey_cli():
+    """Deploy-time helper: cold-start modal-redis before migrate."""
+    addr = _wake_valkey()
+    print(f"valkey address: {addr}", flush=True)
+
+
+def run_db_migrate():
+    """One-shot `oneuptime migrate` before each deploy (like a Helm migrate Job)."""
+    env = _runtime_env({})
+    binary = _find_binary()
+    print(f"run_db_migrate: {binary}", flush=True)
+    completed = subprocess.run(
+        [binary, "migrate"],
+        env=env,
+        cwd=os.path.dirname(binary),
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"oneuptime migrate exited {completed.returncode}")
+
+
+# Scale to zero when idle; scaledown_window keeps the web container up for 30 minutes
+# after the last request (post-boot). Cold start is faster without inline migrate.
+_web_kwargs: dict = {
+    "image": image,
+    "secrets": [secret],
+    "cpu": 4,
+    "memory": 8192,
+    "timeout": 3600,
+    "scaledown_window": 1800,
+}
+if _WEB_MIN_CONTAINERS > 0:
+    _web_kwargs["min_containers"] = _WEB_MIN_CONTAINERS
+
+
+@app.function(**_web_kwargs)
 @modal.concurrent(max_inputs=100)
 @modal.web_server(PORT, startup_timeout=300)
 def web():
