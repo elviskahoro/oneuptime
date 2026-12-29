@@ -343,6 +343,23 @@ async fn status_ready(State(state): State<RuntimeState>) -> Response {
     answer
 }
 
+/// Labels `/status/ready` with the boot step or datastore named in `reason`.
+fn ready_waiting_label(reason: &str) -> String {
+    const STARTING: &str = "The server is starting: ";
+    if let Some(step) = reason.strip_prefix(STARTING) {
+        return step.trim_end_matches('.').to_string();
+    }
+    const POSTGRES: &str = "PostgreSQL is not ready: ";
+    if let Some(detail) = reason.strip_prefix(POSTGRES) {
+        return format!("PostgreSQL ({detail})");
+    }
+    if reason.is_empty() {
+        "dependencies".to_string()
+    } else {
+        reason.to_string()
+    }
+}
+
 fn ready_answer(state: &RuntimeState) -> Response {
     match state.gate.state() {
         GateState::Starting { waiting_for } => retry_after_503(
@@ -372,7 +389,7 @@ fn ready_answer(state: &RuntimeState) -> Response {
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(json!({
                         "error": reason,
-                        "waitingFor": "dependencies",
+                        "waitingFor": ready_waiting_label(&reason),
                     })),
                 )
                     .into_response(),
@@ -446,8 +463,16 @@ fn startup_gate_html(
         window.location.reload();
         return;
       }
-      const waitingFor = body.waitingFor || body.waiting_for;
       const message = body.error || body.message || "";
+      let waitingFor = body.waitingFor || body.waiting_for;
+      if (!waitingFor || waitingFor === "dependencies") {
+        const prefix = "The server is starting: ";
+        if (message.startsWith(prefix)) {
+          waitingFor = message.slice(prefix.length).replace(/\\.$/, "");
+        } else if (message.startsWith("PostgreSQL is not ready: ")) {
+          waitingFor = "PostgreSQL";
+        }
+      }
       if (waitingFor && waitingFor !== lastWaiting) {
         if (lastWaiting) markDone(lastWaiting);
         lastWaiting = waitingFor;
@@ -1793,6 +1818,24 @@ mod tests {
         assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(read_body(ready).await.contains("postgres unreachable"));
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ready_reports_boot_step_in_waiting_for() -> Result<(), Box<dyn std::error::Error>> {
+        let state = RuntimeState::new("api", "OneUptime", "18.8.0", "sha").with_ready_check(
+            Arc::new(|| Err("The server is starting: PostgreSQL (host:5432).".to_string())),
+        );
+        state.gate().open();
+        let ready = build_runtime_router(state, Router::new())
+            .oneshot(
+                Request::builder()
+                    .uri("/status/ready")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body = read_body(ready).await;
+        assert!(body.contains(r#""waitingFor":"PostgreSQL (host:5432)""#));
         Ok(())
     }
 
