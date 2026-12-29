@@ -94,12 +94,18 @@ tasks:
       MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
       MODAL_VERIFY_GRPC_SOFT: "1"
+      NEON_HOST: ${{ vaults.oneuptime-modal.secrets.NEON_HOST }}
+      NEON_PORT: ${{ vaults.oneuptime-modal.secrets.NEON_PORT }}
+      NEON_DATABASE: ${{ vaults.oneuptime-modal.secrets.NEON_DATABASE }}
+      NEON_ROLE: ${{ vaults.oneuptime-modal.secrets.NEON_ROLE }}
+      NEON_PASSWORD: ${{ vaults.oneuptime-modal.secrets.NEON_PASSWORD }}
+      HOTDATA_API_KEY: ${{ vaults.oneuptime-modal.secrets.HOTDATA_API_KEY }}
+      HOTDATA_WORKSPACE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_WORKSPACE_ID }}
+      HOTDATA_DATABASE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_DATABASE_ID }}
       SHA: ${{ init.sha }}
       VERIFY: ${{ init.verify }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
-      # Optional: export DATABASE_* / HOTDATA_* before deploy.sh when set (see
-      # deploy/modal/RWX-VAULT.md and `rwx run .rwx/modal-secret-sync.yml`).
       curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
         | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal Scripts/modal-hotdata-verify.sh Scripts/resolve-oneuptime-runtime-secrets.sh
       cd /tmp/deploy-src

@@ -35,12 +35,20 @@ base:
 
 tasks:
   - key: deploy
-    timeout: 20m
+    timeout: 30m
     env:
       CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
       MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+      NEON_HOST: ${{ vaults.oneuptime-modal.secrets.NEON_HOST }}
+      NEON_PORT: ${{ vaults.oneuptime-modal.secrets.NEON_PORT }}
+      NEON_DATABASE: ${{ vaults.oneuptime-modal.secrets.NEON_DATABASE }}
+      NEON_ROLE: ${{ vaults.oneuptime-modal.secrets.NEON_ROLE }}
+      NEON_PASSWORD: ${{ vaults.oneuptime-modal.secrets.NEON_PASSWORD }}
+      HOTDATA_API_KEY: ${{ vaults.oneuptime-modal.secrets.HOTDATA_API_KEY }}
+      HOTDATA_WORKSPACE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_WORKSPACE_ID }}
+      HOTDATA_DATABASE_ID: ${{ vaults.oneuptime-modal.secrets.HOTDATA_DATABASE_ID }}
       SHA: ${{ init.sha }}
       IMAGE_TAG_OVERRIDE: ${{ init.image-tag }}
     run: |
