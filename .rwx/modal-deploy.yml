@@ -1,0 +1,59 @@
+# Modal app.py / deploy.sh only (~1–2 minutes). No Rust rebuild or registry push.
+#
+#   export RWX_ACCESS_TOKEN="$RWX_ACCESS_TOKEN_ELVISKAHORO"
+#   rwx run .rwx/modal-deploy.yml --wait
+#   rwx run .rwx/modal-deploy.yml --init image-tag=<full-commit-sha> --wait
+#
+# Default image tag: deploy/modal/PUBLISHED_IMAGE_TAG (first 12 chars = CF registry tag).
+# Update that file when .rwx/deploy-rust.yml publish pushes a new image.
+#
+# Manual only (no main push): RWX Cloud → Dispatch → oneuptime-modal-deploy, or CLI above.
+on:
+  dispatch:
+    key: oneuptime-modal-deploy
+    title: OneUptime Modal deploy (app.py only)
+    params:
+      - key: image-tag
+        name: Registry image tag
+        description: Optional full commit SHA; default is deploy/modal/PUBLISHED_IMAGE_TAG on the selected ref.
+        default: ""
+    init:
+      sha: ${{ event.git.sha }}
+      image-tag: ${{ event.dispatch.params.image-tag }}
+  cli:
+    init:
+      sha: ${{ event.git.sha }}
+      image-tag: ""
+
+tool-cache:
+  vault: oneuptime-modal
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: deploy
+    timeout: 20m
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
+      SHA: ${{ init.sha }}
+      IMAGE_TAG_OVERRIDE: ${{ init.image-tag }}
+    run: |
+      sudo apt-get update -qq && sudo apt-get install -y -qq curl python3-pip npm >/dev/null
+      python3 -m pip install -q --break-system-packages modal
+      export PATH="$HOME/.local/bin:$PATH"
+      curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
+        | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal
+      cd /tmp/deploy-src
+      if [ -n "$IMAGE_TAG_OVERRIDE" ]; then
+        TAG=$(printf '%s' "$IMAGE_TAG_OVERRIDE" | cut -c1-12)
+      else
+        TAG=$(tr -d '[:space:]' < deploy/modal/PUBLISHED_IMAGE_TAG | cut -c1-12)
+      fi
+      test "${#TAG}" -ge 12 || { echo "image tag must be 12 chars (see deploy/modal/PUBLISHED_IMAGE_TAG)" >&2; exit 1; }
+      bash deploy/modal/deploy.sh "$TAG"
+      curl -fsS https://elviskahoro--oneuptime-web.us-east.modal.run/status/live

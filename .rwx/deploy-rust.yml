@@ -6,6 +6,8 @@
 #
 # Typical wall time: a few minutes (incremental cargo + push + modal deploy),
 # not a full frontend rebuild. Run .rwx/deploy.yml when packages/ or frontends change.
+#
+# deploy/modal/app.py only: use .rwx/modal-deploy.yml (~1–2 min), not this file.
 on:
   github:
     push:
@@ -79,6 +81,7 @@ tasks:
         > /tmp/ctx/Dockerfile
       docker build -t "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$TAG" /tmp/ctx
       docker push "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/oneuptime-modal:$TAG"
+      echo "publish: pushed oneuptime-modal:$TAG — bump deploy/modal/PUBLISHED_IMAGE_TAG on main for modal-only deploys"
 
   - key: deploy
     use: publish
