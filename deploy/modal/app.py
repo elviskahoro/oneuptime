@@ -60,18 +60,16 @@ def _runtime_env(extra: dict) -> dict:
     return env
 
 
-# No min_containers: scale to zero when idle, like the Langfuse web function.
-# First request after idle pays the cold start (migrations + Hotdata schema
-# sync); startup_timeout covers it and scaledown_window keeps it warm for
-# 610s after traffic. The binary runs every role (app, API, OTLP ingest,
-# workers) in one process, so workers pause while scaled to zero and resume
-# on the next warm container.
+# Keep one container warm: cold start runs migrations + Hotdata schema sync and
+# the startup gate returns 503 on /dashboard for ~1–2 minutes. scaledown_window
+# only helps after the first successful boot. OTLP gRPC uses a separate class.
 @app.function(
     image=image,
     secrets=[secret],
     cpu=4,
     memory=8192,
     timeout=3600,
+    min_containers=1,
     scaledown_window=610,
 )
 @modal.concurrent(max_inputs=100)
