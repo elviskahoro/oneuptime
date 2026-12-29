@@ -46,7 +46,7 @@ sudo chmod +x /opt/oneuptime/oneuptime
 ldd "$STAGE_ROOT/opt/oneuptime/oneuptime" || true
 "$STAGE_ROOT/opt/oneuptime/oneuptime" --help | head -n 5 || true
 
-if [[ "$SKIP_FRONTENDS" != 1 && "$SKIP_FRONTENDS" != true && "$SKIP_FRONTENDS" != yes ]]; then
+if ! $want_skip; then
   cd /tmp/src
   export DEBIAN_FRONTEND=noninteractive
   curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
