@@ -53,9 +53,11 @@ node "$REPO_ROOT/packages/Common/UI/esbuild-precompress.js" --write \
   FeatureSet/Docs/build/tailwind \
   FeatureSet/APIReference/build/tailwind
 
-node -r ts-node/register/transpile-only \
-  "$REPO_ROOT/rust/crates/ou-app/frontend/render-pages.js" \
-  "$REPO_ROOT/packages/App"
+# rust/Dockerfile.app: run from packages/App so Node does not pick up the repo
+# root package.json ("type": "module"), which breaks render-pages.js (CJS).
+cd "$REPO_ROOT/packages/App"
+cp "$REPO_ROOT/rust/crates/ou-app/frontend/render-pages.js" ./render-pages.js
+node -r ts-node/register/transpile-only render-pages.js .
 
 _stage_copy() {
   local src="$1"
