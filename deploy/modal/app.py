@@ -93,6 +93,8 @@ def _runtime_env(extra: dict) -> dict:
     env["APP_ROLE"] = "all"
     host = os.environ.get("ONEUPTIME_HOST") or os.environ.get("HOST") or DEFAULT_HOST
     env["HOST"] = host.removeprefix("https://").removeprefix("http://").split("/")[0]
+    # Required in env.js; without this the SPA builds http:// API URLs on https:// Modal → blocked fetches.
+    env["HTTP_PROTOCOL"] = "https"
     env["RUN_DATABASE_MIGRATIONS_ON_BOOT"] = "false"
     env.setdefault("DATABASE_MIGRATION_WAIT_TIMEOUT_MS", "90000")
     _apply_hotdata_only(env)

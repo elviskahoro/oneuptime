@@ -41,6 +41,7 @@ if [[ -n "${DATABASE_HOST:-}" && -n "${HOTDATA_API_KEY:-}" ]]; then
     RUN_DATABASE_MIGRATIONS_ON_BOOT=false \
     CLICKHOUSE_CONNECT_NON_FATAL=true \
     APP_ROLE=all \
+    HTTP_PROTOCOL=https \
     --force >/dev/null
 fi
 app_py="$modal_dir/app.py"

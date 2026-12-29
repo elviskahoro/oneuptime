@@ -11,6 +11,7 @@ fi
 export CLICKHOUSE_BACKEND=hotdata
 export CLICKHOUSE_CONNECT_NON_FATAL=true
 export TELEMETRY_WRITER_URL=
+export HTTP_PROTOCOL=https
 
 # Do not point the binary at a real ClickHouse server on Modal.
 for var in \
