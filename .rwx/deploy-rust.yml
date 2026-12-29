@@ -11,8 +11,8 @@
 on:
   github:
     push:
-      # Skip slow rust pipeline for Modal-only commits; use modal-deploy dispatch instead.
-      if: ${{ (event.git.branch == 'main' || event.git.branch == 'hotdata-backend') && !contains(event.github.push.head_commit.message, '[modal-only]') }}
+      # Disabled 2026-12-29: OneUptime Modal hosting retired (see .rwx/modal-teardown.yml).
+      if: ${{ false }}
       init:
         sha: ${{ event.git.sha }}
         deploy: true

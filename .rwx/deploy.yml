@@ -10,7 +10,8 @@ on:
       deploy: false
   github:
     push:
-      if: ${{ event.git.branch == 'hotdata-backend' }}
+      # Disabled 2026-12-29: OneUptime Modal hosting retired.
+      if: ${{ false }}
       init:
         sha: ${{ event.git.sha }}
         deploy: true
