@@ -404,6 +404,117 @@ async fn version_handler(State(state): State<RuntimeState>) -> Response {
     )
 }
 
+/// HTML shown to browsers while the startup gate is closed. Polls `/status/ready`
+/// (which stays reachable on the probe router) so the page names the service
+/// or boot step the process is waiting on.
+fn startup_gate_html(
+    product_name: &str,
+    status_phrase: &str,
+    initial_waiting_for: &str,
+    poll_ready: bool,
+) -> String {
+    let name = escape_html(product_name);
+    let waiting = escape_html(initial_waiting_for);
+    let poll_script = if poll_ready {
+        r#"<script>
+(function () {
+  const list = document.getElementById("startup-steps");
+  const detail = document.getElementById("startup-detail");
+  const current = document.getElementById("startup-current");
+  let lastWaiting = null;
+  const done = [];
+
+  function markDone(step) {
+    if (!step || done.includes(step)) return;
+    done.push(step);
+    const li = document.createElement("li");
+    li.className = "done";
+    li.textContent = step;
+    list.appendChild(li);
+  }
+
+  function setCurrent(step, message) {
+    current.textContent = step || "Starting services\u2026";
+    detail.textContent = message || "";
+  }
+
+  async function poll() {
+    try {
+      const response = await fetch("/status/ready", { cache: "no-store", headers: { Accept: "application/json" } });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) {
+        window.location.reload();
+        return;
+      }
+      const waitingFor = body.waitingFor || body.waiting_for;
+      const message = body.error || body.message || "";
+      if (waitingFor && waitingFor !== lastWaiting) {
+        if (lastWaiting) markDone(lastWaiting);
+        lastWaiting = waitingFor;
+      }
+      setCurrent(waitingFor || lastWaiting, message);
+    } catch (err) {
+      setCurrent(lastWaiting, "Checking status\u2026");
+    }
+    window.setTimeout(poll, 2000);
+  }
+
+  setCurrent(document.getElementById("startup-current").textContent, "");
+  poll();
+})();
+</script>"#
+    } else {
+        ""
+    };
+    format!(
+        concat!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+            "<title>{name} {status_phrase}</title>",
+            "<style>",
+            "body{{font-family:system-ui,sans-serif;margin:2rem;line-height:1.5;color:#111;max-width:36rem;}}",
+            "h1{{font-size:1.35rem;font-weight:600;margin:0 0 1rem;}}",
+            ".current{{font-weight:600;margin:.5rem 0;}}",
+            "#startup-detail{{color:#444;margin:0 0 1rem;min-height:1.25rem;font-size:.95rem;}}",
+            "ul{{list-style:none;padding:0;margin:1rem 0 0;}}",
+            "li.done{{color:#166534;padding:.15rem 0;font-size:.9rem;}}",
+            "li.done::before{{content:\"\\2713  \";}}",
+            ".hint{{color:#666;font-size:.85rem;margin-top:1.5rem;}}",
+            "</style></head><body>",
+            "<h1>{name} {status_phrase}</h1>",
+            "<p class=\"current\">Currently loading:</p>",
+            "<p id=\"startup-current\" class=\"current\">{waiting}</p>",
+            "<p id=\"startup-detail\"></p>",
+            "<ul id=\"startup-steps\" aria-label=\"Completed startup steps\"></ul>",
+            "<p class=\"hint\">This page updates automatically. You can also watch <code>/status/ready</code>.</p>",
+            "{poll_script}</body></html>"
+        ),
+        name = name,
+        status_phrase = status_phrase,
+        waiting = waiting,
+        poll_script = poll_script,
+    )
+}
+
+fn startup_gate_json(gate: &StartupGate, status_phrase: &str, is_shutting_down: bool) -> serde_json::Value {
+    let product = gate.product_name();
+    if is_shutting_down {
+        return json!({
+            "error": format!("{product} {status_phrase}. Please try again in a few seconds."),
+            "waitingFor": "shutdown",
+        });
+    }
+    match gate.state() {
+        GateState::Starting { waiting_for } => json!({
+            "error": format!("{product} {status_phrase}. Please try again in a few seconds."),
+            "waitingFor": waiting_for,
+        }),
+        GateState::Open | GateState::ShuttingDown => json!({
+            "error": format!("{product} {status_phrase}. Please try again in a few seconds."),
+        }),
+    }
+}
+
 /// Axum middleware that blocks non-probe traffic with `503 Service Unavailable`
 /// while the gate is starting or shutting down (until `StartupGate::open()` is
 /// called, and again once `StartupGate::begin_shutdown()` is called).
@@ -425,6 +536,12 @@ pub async fn startup_gate_middleware(
         "is starting"
     };
 
+    let initial_waiting_for = match state.gate.state() {
+        GateState::Starting { waiting_for } => waiting_for,
+        GateState::ShuttingDown => "shutdown".to_string(),
+        GateState::Open => String::new(),
+    };
+
     let wants_html = matches!(*req.method(), Method::GET | Method::HEAD)
         && req
             .headers()
@@ -433,10 +550,11 @@ pub async fn startup_gate_middleware(
             .is_some_and(|accept| accept.contains("text/html"));
 
     if wants_html {
-        let escaped_name = escape_html(state.gate.product_name());
-        let html = format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"5\"><title>{name} {status_phrase}</title></head><body><h1>{name} {status_phrase}</h1><p>Please try again in a few seconds.</p></body></html>",
-            name = escaped_name
+        let html = startup_gate_html(
+            state.gate.product_name(),
+            status_phrase,
+            &initial_waiting_for,
+            !is_shutting_down,
         );
         let mut resp = (StatusCode::SERVICE_UNAVAILABLE, html).into_response();
         resp.headers_mut().insert(
@@ -448,12 +566,7 @@ pub async fn startup_gate_middleware(
         retry_after_503(
             (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
-                    "error": format!(
-                        "{} {status_phrase}. Please try again in a few seconds.",
-                        state.gate.product_name()
-                    )
-                })),
+                Json(startup_gate_json(state.gate(), status_phrase, is_shutting_down)),
             )
                 .into_response(),
         )
@@ -1558,9 +1671,9 @@ mod tests {
             .oneshot(Request::builder().uri("/hello").body(Body::empty())?)
             .await?;
         assert_eq!(gated_json.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(read_body(gated_json)
-            .await
-            .contains("OneUptime is starting"));
+        let gated_json_body = read_body(gated_json).await;
+        assert!(gated_json_body.contains("OneUptime is starting"));
+        assert!(gated_json_body.contains("postgres"));
 
         let gated_html = app
             .clone()
@@ -1572,9 +1685,10 @@ mod tests {
             )
             .await?;
         assert_eq!(gated_html.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(read_body(gated_html)
-            .await
-            .contains("<h1>OneUptime is starting</h1>"));
+        let gated_html_body = read_body(gated_html).await;
+        assert!(gated_html_body.contains("<h1>OneUptime is starting</h1>"));
+        assert!(gated_html_body.contains("postgres"));
+        assert!(gated_html_body.contains("id=\"startup-current\""));
 
         // Open gate -> /ready 200, /hello 200, /app-name, /version
         state.gate().open();
