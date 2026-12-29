@@ -88,27 +88,15 @@ tasks:
       CLOUDFLARE_ACCOUNT_ID: ${{ vaults.oneuptime-modal.secrets.CLOUDFLARE_ACCOUNT_ID }}
       MODAL_TOKEN_ID: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ vaults.oneuptime-modal.secrets.MODAL_TOKEN_SECRET }}
-      HOTDATA_API_KEY: ${{ secrets.hotdata-api-key }}
-      HOTDATA_WORKSPACE_ID: ${{ secrets.hotdata-workspace-id }}
-      HOTDATA_DATABASE_ID: ${{ secrets.hotdata-database-id }}
-      NEON_HOST: ${{ secrets.neon-host }}
-      NEON_PORT: ${{ secrets.neon-port }}
-      NEON_DATABASE: ${{ secrets.neon-database }}
-      NEON_ROLE: ${{ secrets.neon-role }}
-      NEON_PASSWORD: ${{ secrets.neon-password }}
-      INFISICAL_TOKEN: ${{ vaults.oneuptime-modal.secrets.INFISICAL_TOKEN }}
       MODAL_VERIFY_GRPC_SOFT: "1"
       SHA: ${{ init.sha }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
-      export DATABASE_HOST="$NEON_HOST" DATABASE_PORT="$NEON_PORT" DATABASE_USERNAME="$NEON_ROLE" \
-        DATABASE_PASSWORD="$NEON_PASSWORD" DATABASE_NAME="$NEON_DATABASE"
       curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
-        | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal
+        | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal Scripts/modal-hotdata-verify.sh Scripts/resolve-oneuptime-runtime-secrets.sh
       cd /tmp/deploy-src
-      git fetch -q --depth 1 origin main
-      git checkout -q origin/main -- deploy/modal Scripts/modal-hotdata-verify.sh Scripts/resolve-oneuptime-runtime-secrets.sh
-      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip npm postgresql-client curl >/dev/null
+      command -v npx >/dev/null || { echo "deploy: npx missing" >&2; exit 1; }
+      sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip postgresql-client curl >/dev/null
       python3 -m pip install -q --break-system-packages modal
       export PATH="$HOME/.local/bin:$PATH"
       bash deploy/modal/deploy.sh "$TAG"
