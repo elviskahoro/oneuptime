@@ -94,8 +94,8 @@ tasks:
       VERIFY: ${{ init.verify }}
     run: |
       TAG=$(printf '%s' "$SHA" | cut -c1-12)
-      # Neon/Hotdata: refresh Modal secret only when RWX default vault secrets exist;
-      # otherwise keep the existing Modal `oneuptime` secret (deploy/modal/deploy.sh).
+      # Optional: export DATABASE_* / HOTDATA_* before deploy.sh when set (see
+      # deploy/modal/RWX-VAULT.md and `rwx run .rwx/modal-secret-sync.yml`).
       curl -fsSL "https://raw.githubusercontent.com/elviskahoro/oneuptime/${SHA}/Scripts/rwx-clone-at-sha.sh" \
         | SHA="$SHA" bash -s -- /tmp/deploy-src deploy/modal Scripts/modal-hotdata-verify.sh Scripts/resolve-oneuptime-runtime-secrets.sh
       cd /tmp/deploy-src

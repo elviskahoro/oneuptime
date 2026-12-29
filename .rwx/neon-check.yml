@@ -1,0 +1,28 @@
+# Neon + Modal smoke check for agents (CLI only).
+# Add NEON_API_KEY to the oneuptime-modal vault (same as Modal deploy tokens).
+#
+#   export RWX_ACCESS_TOKEN="$RWX_ACCESS_TOKEN_ELVISKAHORO"
+#   rwx run .rwx/neon-check.yml --wait
+on:
+  cli: {}
+
+tool-cache:
+  vault: oneuptime-modal
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tasks:
+  - key: check
+    timeout: 15m
+    env:
+      NEON_API_KEY: ${{ vaults.oneuptime-modal.secrets.NEON_API_KEY }}
+    run: |
+      export DEBIAN_FRONTEND=noninteractive
+      curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
+      sudo apt-get install -y -qq nodejs curl python3 >/dev/null
+      sudo npm install -g neon@latest
+      echo "$NEON_API_KEY" | neon profile create agent --api-key -
+      export NEON_PROFILE=agent DATABASE_HOST="${NEON_HOST:-}"
+      bash Scripts/rwx-neon-check.sh

@@ -14,6 +14,9 @@ into `/usr/src` on the container. `ONEUPTIME_FILES_ROOT=/usr/src` and
 
 ## Secrets
 
+RWX uses the **`oneuptime-modal` vault** for deploy (Cloudflare, Modal, optional Neon/Hotdata).
+See [RWX-VAULT.md](./RWX-VAULT.md) for names and `neon` CLI setup.
+
 Create the `oneuptime` Modal secret (values from Infisical `dev` / Neon):
 
 ```sh
