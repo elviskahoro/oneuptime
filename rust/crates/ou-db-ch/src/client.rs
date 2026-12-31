@@ -1305,19 +1305,13 @@ impl ClickHouseClient {
 
     /// Executes a row deletion trying lightweight `DELETE FROM ...Local` first
     /// (with `lightweight_deletes_sync=0`) and falling back to `ALTER TABLE ... DELETE`.
+    /// Both forms also run on Hotdata (hotdata-cli#431): its query path maps
+    /// the `*Local` name to the public table and strips HTTP-only settings.
     pub async fn execute_row_deletion(
         &self,
         statements: &RowDeletionStatements,
         settings: &QuerySettings,
     ) -> Result<RowDeletionKind, ClickHouseError> {
-        if self.config.hotdata.is_some() {
-            // Hotdata deletes by logical key through loads, not by WHERE;
-            // retention/erasure jobs must say so instead of deleting nothing.
-            return Err(ClickHouseError::Protocol(format!(
-                "Hotdata backend does not support row deletion on {} yet",
-                statements.table
-            )));
-        }
         let skip_lightweight = {
             let guard = self.lightweight_delete_refused_until.lock();
             guard

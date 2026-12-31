@@ -51,6 +51,12 @@ be left out of the stack (`--profile` / service selection stays yours).
   `x IN ({p:Array(T)})` → `has({p}, x)`, `maxOrNull`/`minOrNull`,
   `indexHint` → `true`, `LIMIT n BY` quoting, and stripping the trailing
   `FORMAT`/`SETTINGS` the ClickHouse HTTP transport appends.
+- Row deletions (`execute_row_deletion`) run through the query path like
+  reads: lightweight `DELETE FROM ... WHERE` first, falling back to
+  `ALTER TABLE ... DELETE WHERE` (both supported upstream since
+  hotdata-dev/cli#431, live 2026-12-30; upstream accepts and ignores
+  `SETTINGS mutations_sync` and `ON CLUSTER`). `IN PARTITION` and
+  multi-action `ALTER` statements are not supported upstream.
 - Empty `{}` / `[]` anywhere in an inserted row are sent as null: the
   Hotdata loader answers HTTP 500 for them (Langfuse's RWX e2e found this).
 - Unaliased SELECT expressions are renamed from the SELECT list, as
@@ -62,9 +68,6 @@ be left out of the stack (`--profile` / service selection stays yours).
   `execute`, and `run_data_migrations`): refused with a protocol error.
   Schema comes only from the bootstrap above; column additions to an
   existing Hotdata table need a new table (or an upstream DDL path).
-- **Row deletions** (`execute_row_deletion`): Hotdata deletes by logical
-  key through loads, not by `WHERE`, so retention and erasure jobs error
-  instead of deleting nothing.
 - **`system.*` reads** (parts, disks, mutations, replication health,
   most of the Health page's ClickHouse panels and `plan_clickhouse_baseline`):
   no such tables on Hotdata. `verify_table_columns` is answered from
