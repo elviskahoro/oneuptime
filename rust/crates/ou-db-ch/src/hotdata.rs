@@ -13,7 +13,9 @@
 //!
 //! Tables keep their ClickHouse *Distributed* names (`LogItemV3`); the
 //! `*Local` storage names and `<database>.` qualifiers are rewritten
-//! away. DDL, row-deletion mutations, `system.*` reads and
+//! away. Row deletions run through the query path (lightweight
+//! `DELETE FROM ... WHERE`, `ALTER TABLE ... DELETE WHERE` since
+//! hotdata-cli#431). DDL, `system.*` reads and
 //! AggregateFunction state columns are not supported on this backend:
 //! schema comes from [`ClickHouseClient::bootstrap_hotdata_tables`],
 //! which creates each storage table from one sample row built from the
